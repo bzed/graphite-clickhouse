@@ -35,6 +35,11 @@ func Test_extractClickhouseError(t *testing.T) {
 			wantMessage: "Storage read limit for memory",
 		},
 		{
+			errStr:      "clickhouse response status 500: Code: 241. DB::Exception: Query memory limit exceeded: would use 1.64 MiB (attempt to allocate chunk of 0.00 B bytes), maximum: 1.00 B: While executing AggregatingTransform. (MEMORY_LIMIT_EXCEEDED) (version 25.8.33.6 (official build))\n",
+			wantStatus:  http.StatusForbidden,
+			wantMessage: "Storage read limit for memory",
+		},
+		{
 			errStr:      "clickhouse response status 404: Code: 60. DB::Exception: Table default.graphite_index does not exist. (UNKNOWN_TABLE) (version 23.12.6.19 (official build))\n",
 			wantStatus:  http.StatusServiceUnavailable,
 			wantMessage: "Storage default tables damaged",

@@ -124,6 +124,14 @@ func TestParseJson(t *testing.T) {
 	assert.NotNil(r)
 	assert.NoError(err)
 	assert.Equal(expected, r)
+
+	// ClickHouse >= 25.x writes UInt64 unquoted by default
+	unquoted := regexp.MustCompile(`"(age|precision)": "(\d+)"`).ReplaceAllString(response, `"$1": $2`)
+	assert.NotEqual(response, unquoted)
+
+	r, err = parseJson([]byte(unquoted))
+	assert.NoError(err)
+	assert.Equal(expected, r)
 }
 
 func TestParseJsonTyped(t *testing.T) {

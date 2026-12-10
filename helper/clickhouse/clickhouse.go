@@ -71,7 +71,9 @@ func extractClickhouseError(e string) (int, string) {
 			}
 
 			return http.StatusForbidden, "Storage read limit " + e
-		} else if start := strings.Index(e, ": Memory limit "); start != -1 {
+		} else if strings.Contains(e, ": Memory limit ") || strings.Contains(e, "(MEMORY_LIMIT_EXCEEDED)") {
+			// ClickHouse < 23: "Memory limit (for query) exceeded"
+			// current ClickHouse: "Query memory limit exceeded" / "User memory limit exceeded"
 			return http.StatusForbidden, "Storage read limit for memory"
 		} else if strings.HasPrefix(e, "clickhouse response status 500: Code: 170,") {
 			// distributed table configuration error
