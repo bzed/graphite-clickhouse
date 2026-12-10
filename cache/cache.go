@@ -34,9 +34,9 @@ type ExpireCache struct {
 }
 
 func (ec ExpireCache) Get(k string) ([]byte, error) {
-	v, ok := ec.ec.Get(k)
+	v, err := ec.ec.Get(k)
 
-	if !ok {
+	if err != nil {
 		return nil, ErrNotFound
 	}
 
