@@ -26,6 +26,10 @@ type CarbonClickhouse struct {
 	address   string `toml:"-"`
 	container string `toml:"-"`
 	storeDir  string `toml:"-"`
+
+	// promAddress publishes the carbon-clickhouse Prometheus remote_write
+	// receiver ([prometheus] listen, ":2006" in the e2e templates) on the host
+	promAddress string `toml:"-"`
 }
 
 func (c *CarbonClickhouse) Start(testDir, clickhouseURL string) (string, error) {
@@ -48,6 +52,12 @@ func (c *CarbonClickhouse) Start(testDir, clickhouseURL string) (string, error) 
 	}
 
 	c.address, err = getFreeTCPPort("")
+	if err != nil {
+		c.Cleanup()
+		return "", err
+	}
+
+	c.promAddress, err = getFreeTCPPort("")
 	if err != nil {
 		c.Cleanup()
 		return "", err
@@ -131,6 +141,8 @@ func (c *CarbonClickhouse) runArgs(docker string, uid, gid int, tz string, haveT
 		"--name", c.container,
 		"--label", "graphite-ch-e2e=1",
 		"-p", c.address + ":2003",
+		// Prometheus remote_write receiver ([prometheus] listen = ":2006")
+		"-p", c.promAddress + ":2006",
 		"-v", c.storeDir + ":/etc/carbon-clickhouse",
 	}
 
@@ -209,6 +221,12 @@ func (c *CarbonClickhouse) Cleanup() {
 
 func (c *CarbonClickhouse) Address() string {
 	return c.address
+}
+
+// PromAddress returns the host address of the carbon-clickhouse Prometheus
+// remote_write receiver, without the scheme.
+func (c *CarbonClickhouse) PromAddress() string {
+	return c.promAddress
 }
 
 func (c *CarbonClickhouse) Container() string {
