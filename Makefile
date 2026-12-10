@@ -51,6 +51,10 @@ prometheus/ui:
 test:
 	$(GO) test -race ./...
 
+.PHONY: e2e-cch-image
+e2e-cch-image:
+	./tests/build-cch-image.sh
+
 e2e-test: $(NAME)
 	$(GO) build $(MODULE)/cmd/e2e-test
 

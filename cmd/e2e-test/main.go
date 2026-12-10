@@ -138,6 +138,41 @@ func main() {
 		DockerBinary = "docker"
 	}
 
+	// Log which carbon-clickhouse image will be used and the fork commit it
+	// was built from (tests/build-cch-image.sh stamps it as the cch-ref
+	// label), so test runs are traceable to a source revision. A failing
+	// inspect (e.g. image not built yet) is only a warning.
+	cch := CarbonClickhouse{}
+	cchImage := cch.imageRef()
+
+	pinnedRef, pinErr := os.ReadFile(path.Join(rootDir, "tests", "carbon-clickhouse.ref"))
+
+	refOut, refErr := cmdExec(DockerBinary, "image", "inspect", "--format",
+		`{{index .Config.Labels "cch-ref"}}`, cchImage)
+
+	if refErr != nil {
+		logger.Warn("failed to inspect carbon-clickhouse image",
+			zap.String("image", cchImage),
+			zap.Error(refErr),
+		)
+	} else {
+		cchRef := strings.TrimSpace(refOut)
+
+		logger.Info("carbon-clickhouse image",
+			zap.String("image", cchImage),
+			zap.String("cch-ref", cchRef),
+		)
+
+		if pinErr == nil && os.Getenv("CCH_SRC") == "" &&
+			cchRef != strings.TrimSpace(string(pinnedRef)) {
+			logger.Warn("carbon-clickhouse image does not match the pinned ref",
+				zap.String("image", cchImage),
+				zap.String("cch-ref", cchRef),
+				zap.String("pinned-ref", strings.TrimSpace(string(pinnedRef))),
+			)
+		}
+	}
+
 	if *cleanup {
 		if exist, _ := containerExist(CchContainerName); exist {
 			if ok, out := containerRemove(CchContainerName); !ok {
