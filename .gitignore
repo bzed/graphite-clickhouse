@@ -3,6 +3,7 @@
 *.a
 *.so
 graphite-clickhouse
+/e2e-test
 .vscode
 /out/
 

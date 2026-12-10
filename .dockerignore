@@ -1,0 +1,6 @@
+.git
+out
+*.deb
+*.rpm
+graphite-clickhouse
+e2e-test

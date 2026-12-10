@@ -1,20 +1,29 @@
-FROM golang:alpine as builder
+# The builder runs on the build host and cross-compiles for the target
+# platform, so multi-arch images need no emulation.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25 AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
+
+# the Makefile passes $(GO_BUILD_FLAGS) (-trimpath)
+ENV CGO_ENABLED=0
 
 WORKDIR /go/src/github.com/lomik/graphite-clickhouse
+
+RUN apk --no-cache add make git
+
 COPY . .
 
-ENV GOPATH=/go
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH make
 
-RUN apk add git --no-cache
+FROM alpine:3.25
 
-RUN go build -ldflags '-extldflags "-static"' github.com/lomik/graphite-clickhouse
-
-FROM alpine:latest
-
-RUN apk --no-cache add ca-certificates
+RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /
 
-COPY --from=builder /go/src/github.com/lomik/graphite-clickhouse/graphite-clickhouse /usr/bin/graphite-clickhouse
+RUN adduser -S -D -H graphite
+USER graphite
+
+COPY --from=builder /go/src/github.com/lomik/graphite-clickhouse/graphite-clickhouse ./usr/bin/graphite-clickhouse
 
 CMD ["graphite-clickhouse"]
-

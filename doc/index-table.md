@@ -1,6 +1,8 @@
 # Index table
 The `index` type table is used to look up metrics that [match the query](https://graphite.readthedocs.io/en/latest/render_api.html#paths-and-wildcards).
 
+The example below uses a monthly partition, following [ClickHouse best practices](https://clickhouse.com/docs/best-practices).
+
 ```sql
 CREATE TABLE graphite_index (
   Date Date,

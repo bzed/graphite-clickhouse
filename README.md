@@ -1,5 +1,5 @@
-[![deb](https://img.shields.io/badge/deb-packagecloud.io-844fec.svg)](https://packagecloud.io/go-graphite/stable)
-[![rpm](https://img.shields.io/badge/rpm-packagecloud.io-844fec.svg)](https://packagecloud.io/go-graphite/stable)
+[![CI](https://github.com/bzed/graphite-clickhouse/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/bzed/graphite-clickhouse/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/bzed/graphite-clickhouse)](LICENSE)
 
 # graphite-clickhouse
 Graphite cluster backend with ClickHouse support
@@ -23,7 +23,7 @@ Docker images are available on [packages](https://github.com/lomik/graphite-clic
 - [x] [carbonzipper](https://github.com/go-graphite/carbonzipper) (DEPRECATED, is part of carbonapi currently)
 
 ## Build
-Required golang 1.18+
+Required golang 1.26+
 ```sh
 # build binary
 git clone https://github.com/lomik/graphite-clickhouse.git

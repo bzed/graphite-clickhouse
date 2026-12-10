@@ -155,6 +155,7 @@ CREATE TABLE graphite_tagged (
   Tags Array(String),
   Version UInt32
 ) ENGINE = ReplacingMergeTree(Date)
+PARTITION BY toYYYYMM(Date)
 ORDER BY (Tag1, Path);
 ```
 
@@ -171,6 +172,28 @@ set for require at minimum 1 eq argument (without wildcards)
 For detailed description of `max-data-points` and `internal-aggregation` see [aggregation documentation](./aggregation.md).
 
 ## Data tables `[[data-table]]`
+
+### Data table schema
+The `graphite` and `graphite_reverse` tables are `GraphiteMergeTree` tables over a rollup configuration.
+Following [ClickHouse best practices](https://clickhouse.com/docs/best-practices) (monthly partitions, per-column codecs), a data table is defined like this:
+
+```sql
+CREATE TABLE IF NOT EXISTS default.graphite (
+  Path String,
+  Value Float64 CODEC(Gorilla, ZSTD),
+  Time UInt32 CODEC(DoubleDelta, ZSTD),
+  Date Date,
+  Timestamp UInt32 CODEC(DoubleDelta, ZSTD)
+) ENGINE = GraphiteMergeTree('graphite_rollup')
+PARTITION BY toYYYYMM(Date)
+ORDER BY (Path, Time);
+```
+
+- `PARTITION BY toYYYYMM(Date)` - monthly partitions keep parts small and merges cheap.
+- `Time UInt32 CODEC(DoubleDelta, ZSTD)` and `Timestamp UInt32 CODEC(DoubleDelta, ZSTD)` - timestamps increase monotonically, so double delta plus ZSTD compresses them well.
+- `Value Float64 CODEC(Gorilla, ZSTD)` - Gorilla encoding for floats.
+
+The same schema applies to the reverse table (`graphite_reverse`), with reversed metric names in `Path`.
 
 ### Rollup
 The rollup configuration is used for a proper  metrics pre-aggregation. It contains two rules types:
