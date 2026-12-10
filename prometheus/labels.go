@@ -1,6 +1,3 @@
-//go:build !noprom
-// +build !noprom
-
 package prometheus
 
 import (
@@ -8,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/prompb"
 )
 
@@ -45,19 +41,6 @@ func Labels(path string) []prompb.Label {
 
 	if len(lb) > 1 {
 		sort.Slice(lb, func(i, j int) bool { return lb[i].Name < lb[j].Name })
-	}
-
-	return lb
-}
-
-// promLabels adapts Labels to the labels.Labels type required by the legacy
-// storage code, which Task 2 removes.
-func promLabels(path string) labels.Labels {
-	pl := Labels(path)
-
-	lb := make(labels.Labels, len(pl))
-	for i, l := range pl {
-		lb[i] = labels.Label{Name: l.Name, Value: l.Value}
 	}
 
 	return lb

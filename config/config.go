@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/tls"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"reflect"
@@ -303,12 +302,13 @@ type Carbonlink struct {
 
 // Prometheus configuration
 type Prometheus struct {
-	Listen                     string        `toml:"listen"                        json:"listen"                        comment:"listen addr for prometheus ui and api"`
-	ExternalURLRaw             string        `toml:"external-url"                  json:"external-url"                  comment:"allows to set URL for redirect manually"`
-	ExternalURL                *url.URL      `toml:"-"                             json:"-"`
-	PageTitle                  string        `toml:"page-title"                    json:"page-title"`
-	LookbackDelta              time.Duration `toml:"lookback-delta"                json:"lookback-delta"`
-	RemoteReadConcurrencyLimit int           `toml:"remote-read-concurrency-limit" json:"remote-read-concurrency-limit" comment:"concurrently handled remote read requests"`
+	Listen                     string `toml:"listen"                        json:"listen"                        comment:"listen addr for the prometheus remote_read api"`
+	RemoteReadConcurrencyLimit int    `toml:"remote-read-concurrency-limit" json:"remote-read-concurrency-limit" comment:"concurrently handled remote read requests"`
+
+	// deprecated, ignored: the embedded Prometheus UI/API was removed, only remote_read is served
+	ExternalURLRaw string        `toml:"external-url"   json:"external-url"`
+	PageTitle      string        `toml:"page-title"     json:"page-title"`
+	LookbackDelta  time.Duration `toml:"lookback-delta" json:"lookback-delta"`
 }
 
 const (
@@ -425,10 +425,7 @@ func New() *Config {
 			TotalTimeout:   500 * time.Millisecond,
 		},
 		Prometheus: Prometheus{
-			ExternalURLRaw:             "",
-			PageTitle:                  "Prometheus Time Series Collection and Processing Server",
 			Listen:                     ":9092",
-			LookbackDelta:              5 * time.Minute,
 			RemoteReadConcurrencyLimit: 10,
 		},
 		Debug: Debug{
@@ -691,29 +688,6 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 		return nil, nil, err
 	}
 
-	// compute prometheus external url
-	rawURL := cfg.Prometheus.ExternalURLRaw
-	if rawURL == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return nil, nil, err
-		}
-
-		_, port, err := net.SplitHostPort(cfg.Common.Listen)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		rawURL = fmt.Sprintf("http://%s:%s/", hostname, port)
-	}
-
-	cfg.Prometheus.ExternalURL, err = url.Parse(rawURL)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	cfg.Prometheus.ExternalURL.Path = strings.TrimRight(cfg.Prometheus.ExternalURL.Path, "/")
-
 	checkDeprecations(cfg, deprecations)
 
 	if len(deprecations) != 0 {
@@ -903,6 +877,20 @@ func (c *Config) ProcessDataTables() (err error) {
 func checkDeprecations(cfg *Config, d map[string]error) {
 	if cfg.ClickHouse.DataTableLegacy != "" {
 		d["data-table"] = fmt.Errorf("data-table parameter in [clickhouse] is deprecated; use [[data-table]]")
+	}
+
+	const promIgnored = "in [prometheus] is ignored: the embedded Prometheus UI/API was removed, only remote_read is served"
+
+	if cfg.Prometheus.ExternalURLRaw != "" {
+		d["external-url"] = fmt.Errorf("external-url " + promIgnored)
+	}
+
+	if cfg.Prometheus.PageTitle != "" {
+		d["page-title"] = fmt.Errorf("page-title " + promIgnored)
+	}
+
+	if cfg.Prometheus.LookbackDelta != 0 {
+		d["lookback-delta"] = fmt.Errorf("lookback-delta " + promIgnored)
 	}
 }
 

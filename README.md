@@ -39,6 +39,30 @@ make
 ## Configuration
 See [configuration documentation](./doc/config.md).
 
+## Prometheus
+graphite-clickhouse serves the Prometheus `remote_read` API on `[prometheus] listen`
+(default `:9092`). This is its only Prometheus interface — there is no embedded
+Prometheus UI or query API anymore.
+
+Point a Prometheus server's `remote_read` at it:
+
+```yaml
+remote_read:
+  - url: http://graphite-clickhouse:9092/api/v1/read
+    read_recent: true
+```
+
+Writes go to carbon-clickhouse' `[prometheus]` section (its remote_write
+receiver), which stores the data in ClickHouse.
+
+### Migrating from the embedded Prometheus UI/API
+The embedded Prometheus server and UI (including `/api/v1/query`,
+`/api/v1/series`, `/graph` and friends) have been removed. Run a real
+Prometheus server, configure it with `remote_read` as above, and point
+Grafana at that Prometheus server instead of at graphite-clickhouse.
+The `[prometheus] external-url`, `page-title` and `lookback-delta` options
+are ignored and deprecated; old config files keep loading.
+
 ### Special headers processing
 
 Some HTTP headers are processed specially by the service

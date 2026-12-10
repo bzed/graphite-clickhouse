@@ -481,14 +481,13 @@ Note that this option only works for terms with '=' operator in them. Using it w
  total-timeout = "500ms"
 
 [prometheus]
- # listen addr for prometheus ui and api
+ # listen addr for the prometheus remote_read api
  listen = ":9092"
- # allows to set URL for redirect manually
- external-url = ""
- page-title = "Prometheus Time Series Collection and Processing Server"
- lookback-delta = "5m0s"
  # concurrently handled remote read requests
  remote-read-concurrency-limit = 10
+ external-url = ""
+ page-title = ""
+ lookback-delta = "0s"
 
 # see doc/debugging.md
 [debug]

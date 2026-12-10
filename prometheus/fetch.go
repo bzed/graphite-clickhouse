@@ -1,6 +1,3 @@
-//go:build !noprom
-// +build !noprom
-
 package prometheus
 
 import (
@@ -21,6 +18,9 @@ import (
 // maxDateMs is the upper bound of the range of values supported by the
 // ClickHouse Date type: [1970-01-01, 2149-06-06]
 const maxDateMs = 5662310400000
+
+// timeNow is overridden in unit tests for stable results
+var timeNow = time.Now
 
 // queryTimeRange returns the from/until range (Unix seconds) of a remote read
 // query. Zero or out-of-Date-range timestamps fall back to the defaults:
