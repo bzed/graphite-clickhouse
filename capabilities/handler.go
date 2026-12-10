@@ -29,7 +29,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	r = r.WithContext(scope.WithLogger(r.Context(), logger))
 
-	r.ParseMultipartForm(1024 * 1024)
+	_ = r.ParseMultipartForm(1024 * 1024)
 
 	format := r.FormValue("format")
 
@@ -106,7 +106,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		w.Header().Set("Content-Type", contentType)
-		w.Write(data)
+		_, _ = w.Write(data)
 	} else {
 		status = http.StatusBadRequest
 		http.Error(w, "Bad request (unsupported format)", status)

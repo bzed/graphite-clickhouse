@@ -3,8 +3,8 @@ package config
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"reflect"
@@ -67,7 +67,9 @@ func (a *SDType) UnmarshalJSON(data []byte) error {
 }
 
 func (a *SDType) MarshalJSON() ([]byte, error) {
-	return []byte(a.String()), nil
+	// json.Marshal of the string, not the raw bytes: an empty SDName is valid JSON
+	// as "" but not as raw marshal output
+	return json.Marshal(a.String())
 }
 
 func (a *SDType) String() string {
@@ -268,11 +270,12 @@ type ClickHouse struct {
 func clickhouseURLValidate(chURL string) (*url.URL, error) {
 	u, err := url.Parse(chURL)
 	if err != nil {
-		return nil, fmt.Errorf("error %q in url %q", err.Error(), chURL)
+		// do not let the error message contain the credentials from the DSN
+		return nil, fmt.Errorf("error %s in url %q", strings.ReplaceAll(err.Error(), chURL, RedactURL(chURL)), RedactURL(chURL))
 	} else if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("scheme not supported in url %q", chURL)
+		return nil, fmt.Errorf("scheme not supported in url %q", RedactURL(chURL))
 	} else if strings.Contains(u.RawQuery, " ") {
-		return nil, fmt.Errorf("space not allowed in url %q", chURL)
+		return nil, fmt.Errorf("space not allowed in url %q", RedactURL(chURL))
 	}
 
 	return u, nil
@@ -303,12 +306,13 @@ type Carbonlink struct {
 
 // Prometheus configuration
 type Prometheus struct {
-	Listen                     string        `toml:"listen"                        json:"listen"                        comment:"listen addr for prometheus ui and api"`
-	ExternalURLRaw             string        `toml:"external-url"                  json:"external-url"                  comment:"allows to set URL for redirect manually"`
-	ExternalURL                *url.URL      `toml:"-"                             json:"-"`
-	PageTitle                  string        `toml:"page-title"                    json:"page-title"`
-	LookbackDelta              time.Duration `toml:"lookback-delta"                json:"lookback-delta"`
-	RemoteReadConcurrencyLimit int           `toml:"remote-read-concurrency-limit" json:"remote-read-concurrency-limit" comment:"concurrently handled remote read requests"`
+	Listen                     string `toml:"listen"                        json:"listen"                        comment:"listen addr for the prometheus remote_read api"`
+	RemoteReadConcurrencyLimit int    `toml:"remote-read-concurrency-limit" json:"remote-read-concurrency-limit" comment:"concurrently handled remote read requests"`
+
+	// deprecated, ignored: the embedded Prometheus UI/API was removed, only remote_read is served
+	ExternalURLRaw string        `toml:"external-url"   json:"external-url"`
+	PageTitle      string        `toml:"page-title"     json:"page-title"`
+	LookbackDelta  time.Duration `toml:"lookback-delta" json:"lookback-delta"`
 }
 
 const (
@@ -425,10 +429,7 @@ func New() *Config {
 			TotalTimeout:   500 * time.Millisecond,
 		},
 		Prometheus: Prometheus{
-			ExternalURLRaw:             "",
-			PageTitle:                  "Prometheus Time Series Collection and Processing Server",
 			Listen:                     ":9092",
-			LookbackDelta:              5 * time.Minute,
 			RemoteReadConcurrencyLimit: 10,
 		},
 		Debug: Debug{
@@ -553,7 +554,7 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 
 	if len(body) != 0 {
 		// TODO: remove in v0.14
-		if bytes.Index(body, []byte("\n[logging]\n")) != -1 || bytes.Index(body, []byte("[logging]")) == 0 {
+		if bytes.Contains(body, []byte("\n[logging]\n")) || bytes.HasPrefix(body, []byte("[logging]")) {
 			deprecations["logging"] = fmt.Errorf("single [logging] value became multivalue [[logging]]; please, adjust your config")
 
 			body = bytes.ReplaceAll(body, []byte("\n[logging]\n"), []byte("\n[[logging]]\n"))
@@ -605,7 +606,9 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 		}
 
 		if cfg.ClickHouse.QueryParams[i].Duration == 0 {
-			return nil, nil, fmt.Errorf("query duration param not set for: %+v", cfg.ClickHouse.QueryParams[i])
+			qp := cfg.ClickHouse.QueryParams[i]
+			qp.URL = RedactURL(qp.URL)
+			return nil, nil, fmt.Errorf("query duration param not set for: %+v", qp)
 		}
 
 		if cfg.ClickHouse.QueryParams[i].DataTimeout == 0 {
@@ -690,29 +693,6 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 	if err != nil {
 		return nil, nil, err
 	}
-
-	// compute prometheus external url
-	rawURL := cfg.Prometheus.ExternalURLRaw
-	if rawURL == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return nil, nil, err
-		}
-
-		_, port, err := net.SplitHostPort(cfg.Common.Listen)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		rawURL = fmt.Sprintf("http://%s:%s/", hostname, port)
-	}
-
-	cfg.Prometheus.ExternalURL, err = url.Parse(rawURL)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	cfg.Prometheus.ExternalURL.Path = strings.TrimRight(cfg.Prometheus.ExternalURL.Path, "/")
 
 	checkDeprecations(cfg, deprecations)
 
@@ -904,6 +884,20 @@ func checkDeprecations(cfg *Config, d map[string]error) {
 	if cfg.ClickHouse.DataTableLegacy != "" {
 		d["data-table"] = fmt.Errorf("data-table parameter in [clickhouse] is deprecated; use [[data-table]]")
 	}
+
+	const promIgnored = "in [prometheus] is ignored: the embedded Prometheus UI/API was removed, only remote_read is served"
+
+	if cfg.Prometheus.ExternalURLRaw != "" {
+		d["external-url"] = fmt.Errorf("external-url " + promIgnored)
+	}
+
+	if cfg.Prometheus.PageTitle != "" {
+		d["page-title"] = fmt.Errorf("page-title " + promIgnored)
+	}
+
+	if cfg.Prometheus.LookbackDelta != 0 {
+		d["lookback-delta"] = fmt.Errorf("lookback-delta " + promIgnored)
+	}
 }
 
 func CreateCache(cacheName string, cacheConfig *CacheConfig) (cache.BytesCache, error) {
@@ -938,7 +932,7 @@ func CreateCache(cacheName string, cacheConfig *CacheConfig) (cache.BytesCache, 
 	switch cacheConfig.Type {
 	case "memcache":
 		if len(cacheConfig.MemcachedServers) == 0 {
-			return nil, fmt.Errorf(cacheName + ": memcache cache requested but no memcache servers provided")
+			return nil, errors.New(cacheName + ": memcache cache requested but no memcache servers provided")
 		}
 
 		return cache.NewMemcached("gch-"+cacheName, cacheConfig.MemcachedServers...), nil

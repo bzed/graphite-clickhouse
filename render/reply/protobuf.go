@@ -128,11 +128,11 @@ func VarintEncode(x uint64) []byte {
 func VarintWrite(w io.Writer, x uint64) {
 	// for ResponseWriter. ignore write result
 	if x < 128 {
-		w.Write(pbVarints[x : x+1])
+		_, _ = w.Write(pbVarints[x : x+1])
 	} else if x < 16384 {
-		w.Write(pbVarints[x*2-128 : x*2-126])
+		_, _ = w.Write(pbVarints[x*2-128 : x*2-126])
 	} else {
-		w.Write(VarintEncode(x))
+		_, _ = w.Write(VarintEncode(x))
 	}
 }
 
@@ -156,7 +156,7 @@ func VarintLen(x uint64) uint64 {
 func WriteByteN(w *bufio.Writer, value byte, n int) {
 	// @TODO: optimize
 	for i := 0; i < n; i++ {
-		w.WriteByte(value)
+		_ = w.WriteByte(value)
 	}
 }
 
@@ -183,16 +183,16 @@ func Fixed32Encode(x uint32) []byte {
 }
 
 func ProtobufWriteSingle(w io.Writer, value float32) {
-	w.Write(Fixed32Encode(math.Float32bits(value)))
+	_, _ = w.Write(Fixed32Encode(math.Float32bits(value)))
 }
 
 func ProtobufWriteDouble(w io.Writer, value float64) {
-	w.Write(Fixed64Encode(math.Float64bits(value)))
+	_, _ = w.Write(Fixed64Encode(math.Float64bits(value)))
 }
 
 func ProtobufWriteDoubleN(w io.Writer, value float64, n int) {
 	b := Fixed64Encode(math.Float64bits(value))
 	for i := 0; i < n; i++ {
-		w.Write(b)
+		_, _ = w.Write(b)
 	}
 }

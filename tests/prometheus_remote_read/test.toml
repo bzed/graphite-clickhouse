@@ -1,0 +1,76 @@
+[test]
+precision = "10s"
+
+[[test.clickhouse]]
+version = "25.8"
+dir = "tests/clickhouse/rollup"
+
+[[test.clickhouse]]
+version = "26.8"
+dir = "tests/clickhouse/rollup"
+
+[[test.clickhouse]]
+version = "latest"
+dir = "tests/clickhouse/rollup"
+
+[test.carbon_clickhouse]
+template = "carbon-clickhouse.conf.tpl"
+
+[[test.graphite_clickhouse]]
+template = "graphite-clickhouse.conf.tpl"
+
+[test.prometheus]
+template = "prometheus.yml.tpl"
+
+#######################################################################################
+# written via carbon-clickhouse's Prometheus remote_write receiver
+
+[[test.prom_write]]
+labels = {__name__ = "e2e_requests_total", job = "api", path = "/var/log x"}
+points = [
+    {value = 1.0, time = "rnow-60"},
+    {value = 2.0, time = "rnow-30"},
+    {value = 3.0, time = "rnow"},
+]
+
+[[test.prom_write]]
+labels = {__name__ = "e2e_requests_total", job = "worker", path = "/tmp"}
+points = [
+    {value = 10.0, time = "rnow-60"},
+    {value = 20.0, time = "rnow"},
+]
+
+#######################################################################################
+# read back by a real Prometheus server using graphite-clickhouse as remote_read
+
+[[test.prom_checks]]
+name = "api_series_at_rnow"
+query = "e2e_requests_total{job=\"api\"}"
+time = "rnow"
+result = [
+    {labels = {__name__ = "e2e_requests_total", job = "api", path = "/var/log x"}, value = 3.0},
+]
+
+[[test.prom_checks]]
+name = "sum_at_rnow"
+query = "sum(e2e_requests_total)"
+time = "rnow"
+result = [
+    {value = 23.0},
+]
+
+# escaped label value round trip: "/" and " " survive remote_write -> carbon
+# graphite path -> remote_read -> labels
+[[test.prom_checks]]
+name = "escaped_label_roundtrip"
+query = "e2e_requests_total{path=\"/var/log x\"}"
+time = "rnow"
+result = [
+    {labels = {__name__ = "e2e_requests_total", job = "api", path = "/var/log x"}, value = 3.0},
+]
+
+[[test.prom_checks]]
+name = "no_match"
+query = "e2e_requests_total{job=\"nope\"}"
+time = "rnow"
+# no result key: an empty expected vector

@@ -2,10 +2,13 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"path"
 	"runtime"
+	"sort"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -67,6 +70,51 @@ func expandFilename(filename string, paths *[]string) error {
 	return err
 }
 
+// filterVersions returns the subset of all that want names; an empty want
+// keeps every version. It returns an error listing the versions of want that
+// are not in all.
+func filterVersions(all map[string]bool, want []string) (map[string]bool, error) {
+	filtered := make(map[string]bool, len(all))
+
+	if len(want) == 0 {
+		for version := range all {
+			filtered[version] = all[version]
+		}
+
+		return filtered, nil
+	}
+
+	desired := make(map[string]bool, len(want))
+
+	var unknown []string
+	for _, version := range want {
+		desired[version] = true
+
+		if !all[version] {
+			unknown = append(unknown, version)
+		}
+	}
+
+	if len(unknown) > 0 {
+		available := make([]string, 0, len(all))
+		for version := range all {
+			available = append(available, version)
+		}
+		sort.Strings(available)
+
+		return nil, fmt.Errorf("unknown clickhouse version(s): %s (available: %s)",
+			strings.Join(unknown, ", "), strings.Join(available, ", "))
+	}
+
+	for version := range all {
+		if desired[version] {
+			filtered[version] = all[version]
+		}
+	}
+
+	return filtered, nil
+}
+
 func main() {
 	_, filename, _, _ := runtime.Caller(0)
 	rootDir := path.Dir(path.Dir(path.Dir(filename))) // carbon-clickhouse repositiry root dir
@@ -77,6 +125,7 @@ func main() {
 	abortOnError := flag.Bool("abort", false, "abort tests if test failed")
 	cleanup := flag.Bool("cleanup", false, "delete containers if exists before start")
 	rmi := flag.Bool("rmi", false, "delete images after test end (for low space usage))")
+	clickhouseFlag := flag.String("clickhouse", "", "comma separated list of clickhouse versions to run (default: all)")
 	flag.Parse()
 
 	logger, err := zap.NewProduction()
@@ -87,6 +136,41 @@ func main() {
 	DockerBinary = os.Getenv("DOCKER_E2E")
 	if DockerBinary == "" {
 		DockerBinary = "docker"
+	}
+
+	// Log which carbon-clickhouse image will be used and the fork commit it
+	// was built from (tests/build-cch-image.sh stamps it as the cch-ref
+	// label), so test runs are traceable to a source revision. A failing
+	// inspect (e.g. image not built yet) is only a warning.
+	cch := CarbonClickhouse{}
+	cchImage := cch.imageRef()
+
+	pinnedRef, pinErr := os.ReadFile(path.Join(rootDir, "tests", "carbon-clickhouse.ref"))
+
+	refOut, refErr := cmdExec(DockerBinary, "image", "inspect", "--format",
+		`{{index .Config.Labels "cch-ref"}}`, cchImage)
+
+	if refErr != nil {
+		logger.Warn("failed to inspect carbon-clickhouse image",
+			zap.String("image", cchImage),
+			zap.Error(refErr),
+		)
+	} else {
+		cchRef := strings.TrimSpace(refOut)
+
+		logger.Info("carbon-clickhouse image",
+			zap.String("image", cchImage),
+			zap.String("cch-ref", cchRef),
+		)
+
+		if pinErr == nil && os.Getenv("CCH_SRC") == "" &&
+			cchRef != strings.TrimSpace(string(pinnedRef)) {
+			logger.Warn("carbon-clickhouse image does not match the pinned ref",
+				zap.String("image", cchImage),
+				zap.String("cch-ref", cchRef),
+				zap.String("pinned-ref", strings.TrimSpace(string(pinnedRef))),
+			)
+		}
 	}
 
 	if *cleanup {
@@ -152,6 +236,27 @@ func main() {
 		}
 	}
 
+	versions := make(map[string]bool, len(chVersions))
+	for _, ch := range chVersions {
+		versions[ch.Version] = true
+	}
+
+	var wantVersions []string
+	for _, version := range strings.Split(*clickhouseFlag, ",") {
+		if version = strings.TrimSpace(version); version != "" {
+			wantVersions = append(wantVersions, version)
+		}
+	}
+
+	selectedVersions, err := filterVersions(versions, wantVersions)
+	if err != nil {
+		logger.Error("clickhouse version filter",
+			zap.String("clickhouse", *clickhouseFlag),
+			zap.Error(err),
+		)
+		os.Exit(1)
+	}
+
 	failed := 0
 	total := 0
 	verifyCount := 0
@@ -171,6 +276,10 @@ func main() {
 
 	for chVersion := range chVersions {
 		ch := chVersions[chVersion]
+
+		if !selectedVersions[ch.Version] {
+			continue
+		}
 
 		if exist, out := containerExist(ClickhouseContainerName); exist {
 			logger.Error("clickhouse already exist",

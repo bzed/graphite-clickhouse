@@ -138,14 +138,17 @@ type TagsCheck struct {
 
 type TestSchema struct {
 	Input      []InputMetric        `toml:"input"` // carbon-clickhouse input
+	PromWrite  []PromWriteSeries    `toml:"prom_write"`
 	Clickhouse []Clickhouse         `toml:"clickhouse"`
 	Proxy      HttpReverseProxy     `toml:"clickhouse_proxy"`
 	Cch        CarbonClickhouse     `toml:"carbon_clickhouse"`
 	Gch        []GraphiteClickhouse `toml:"graphite_clickhouse"`
+	Prometheus *PrometheusServer    `toml:"prometheus"`
 
 	FindChecks   []*MetricsFindCheck `toml:"find_checks"`
 	TagsChecks   []*TagsCheck        `toml:"tags_checks"`
 	RenderChecks []*RenderCheck      `toml:"render_checks"`
+	PromChecks   []*PromQueryCheck   `toml:"prom_checks"`
 
 	Precision time.Duration `toml:"precision"`
 
@@ -417,6 +420,81 @@ func verifyGraphiteClickhouse(test *TestSchema, gch *GraphiteClickhouse, clickho
 		}
 	}
 
+	if test.Prometheus != nil {
+		if err := test.Prometheus.Start(testDir, gch.PromAddress()); err != nil {
+			logger.Error("starting prometheus",
+				zap.String("config", test.name),
+				zap.String("clickhouse version", clickhouse.Version),
+				zap.String("clickhouse config", clickhouseDir),
+				zap.String("graphite-clickhouse config", gch.ConfigTpl),
+				zap.Error(err),
+			)
+
+			testSuccess = false
+		} else if err := test.Prometheus.WaitReady(); err != nil {
+			logger.Error("waiting prometheus",
+				zap.String("config", test.name),
+				zap.String("clickhouse version", clickhouse.Version),
+				zap.String("clickhouse config", clickhouseDir),
+				zap.String("graphite-clickhouse config", gch.ConfigTpl),
+				zap.Error(err),
+			)
+
+			testSuccess = false
+		} else {
+			for n, check := range test.PromChecks {
+				verifyCount++
+
+				if errs := verifyPromQuery(test.Prometheus.URL(), check); len(errs) > 0 {
+					verifyFailed++
+
+					for _, e := range errs {
+						fmt.Fprintln(os.Stderr, e)
+					}
+
+					logger.Error("verify prom query",
+						zap.String("config", test.name),
+						zap.String("clickhouse version", clickhouse.Version),
+						zap.String("clickhouse config", clickhouseDir),
+						zap.String("graphite-clickhouse config", gch.ConfigTpl),
+						zap.String("query", check.Query),
+						zap.String("time_raw", check.Time),
+						zap.Int64("time", check.time),
+						zap.String("name", check.Name+"["+strconv.Itoa(n)+"]"),
+					)
+
+					if breakOnError {
+						debug(test, clickhouse, gch)
+					}
+				} else if verbose {
+					logger.Info("verify prom query",
+						zap.String("config", test.name),
+						zap.String("clickhouse version", clickhouse.Version),
+						zap.String("clickhouse config", clickhouseDir),
+						zap.String("graphite-clickhouse config", gch.ConfigTpl),
+						zap.String("query", check.Query),
+						zap.String("time_raw", check.Time),
+						zap.Int64("time", check.time),
+						zap.String("name", check.Name+"["+strconv.Itoa(n)+"]"),
+					)
+				}
+			}
+		}
+
+		out, err := test.Prometheus.Stop(true)
+		if err != nil {
+			logger.Error("stoping prometheus",
+				zap.String("config", test.name),
+				zap.String("clickhouse version", clickhouse.Version),
+				zap.String("clickhouse config", clickhouseDir),
+				zap.Error(err),
+				zap.String("out", out),
+			)
+
+			testSuccess = false
+		}
+	}
+
 	if verifyFailed > 0 {
 		testSuccess = false
 
@@ -505,6 +583,20 @@ func testGraphiteClickhouse(test *TestSchema, clickhouse *Clickhouse, testDir, r
 			)
 
 			testSuccess = false
+		}
+
+		if testSuccess && len(test.PromWrite) > 0 {
+			err = sendPromWrite(test.Cch.PromAddress(), test.PromWrite, time.Now().Unix())
+			if err != nil {
+				logger.Error("send prom write to carbon-clickhouse",
+					zap.String("config", test.name),
+					zap.String("clickhouse version", clickhouse.Version),
+					zap.String("clickhouse config", clickhouse.Dir),
+					zap.Error(err),
+				)
+
+				testSuccess = false
+			}
 		}
 
 		if testSuccess {
@@ -659,6 +751,25 @@ func initTest(cfg *MainConfig, rootDir string, now time.Time, verbose, breakOnEr
 		}
 	}
 
+	for n, s := range cfg.Test.PromWrite {
+		for i := range s.Points {
+			s.Points[i].time = datetime.DateParamToEpoch(s.Points[i].Time, tz, now, cfg.Test.Precision)
+
+			if s.Points[i].time == 0 {
+				logger.Error("failed to read config",
+					zap.String("config", cfg.Test.name),
+					zap.Error(ErrTimestampInvalid),
+					zap.Any("labels", s.Labels),
+					zap.Int("series", n),
+					zap.Int("point", i),
+					zap.String("time", s.Points[i].Time),
+				)
+
+				return false
+			}
+		}
+	}
+
 	for n, find := range cfg.Test.FindChecks {
 		if find.Timeout == 0 {
 			find.Timeout = 10 * time.Second
@@ -745,6 +856,22 @@ func initTest(cfg *MainConfig, rootDir string, now time.Time, verbose, breakOnEr
 
 		if tags.ErrorRegexp != "" {
 			tags.errorRegexp = regexp.MustCompile(tags.ErrorRegexp)
+		}
+	}
+
+	for n, check := range cfg.Test.PromChecks {
+		check.time = datetime.DateParamToEpoch(check.Time, tz, now, cfg.Test.Precision)
+
+		if check.time == 0 && check.Time != "" {
+			logger.Error("failed to read config",
+				zap.String("config", cfg.Test.name),
+				zap.Error(ErrTimestampInvalid),
+				zap.String("query", check.Query),
+				zap.String("time", check.Time),
+				zap.Int("check", n),
+			)
+
+			return false
 		}
 	}
 

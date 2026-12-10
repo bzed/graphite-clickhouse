@@ -1,19 +1,19 @@
 CREATE TABLE IF NOT EXISTS default.graphite_reverse (
   Path String,
-  Value Float64,
-  Time UInt32,
+  Value Float64 CODEC(Gorilla, ZSTD),
+  Time UInt32 CODEC(DoubleDelta, ZSTD),
   Date Date,
-  Timestamp UInt32
+  Timestamp UInt32 CODEC(DoubleDelta, ZSTD)
 ) ENGINE = GraphiteMergeTree('graphite_rollup')
 PARTITION BY toYYYYMM(Date)
 ORDER BY (Path, Time);
 
 CREATE TABLE IF NOT EXISTS default.graphite (
   Path String,
-  Value Float64,
-  Time UInt32,
+  Value Float64 CODEC(Gorilla, ZSTD),
+  Time UInt32 CODEC(DoubleDelta, ZSTD),
   Date Date,
-  Timestamp UInt32
+  Timestamp UInt32 CODEC(DoubleDelta, ZSTD)
 ) ENGINE = GraphiteMergeTree('graphite_rollup')
 PARTITION BY toYYYYMM(Date)
 ORDER BY (Path, Time);

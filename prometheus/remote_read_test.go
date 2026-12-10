@@ -1,0 +1,455 @@
+package prometheus
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/snappy"
+	"github.com/lomik/graphite-clickhouse/config"
+	"github.com/lomik/graphite-clickhouse/limiter"
+	"github.com/prometheus/prometheus/prompb"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const testReadPath = "/api/v1/read"
+
+// readBody snappy-encodes a prompb.ReadRequest into an HTTP POST request body.
+func readBody(t *testing.T, req *prompb.ReadRequest) []byte {
+	t.Helper()
+
+	body, err := req.Marshal()
+	require.NoError(t, err)
+
+	return snappy.Encode(nil, body)
+}
+
+// doRead sends req to h and decodes the response. For non-200 responses the
+// returned ReadResponse is empty; assert on resp.StatusCode instead.
+func doRead(t *testing.T, h *ReadHandler, req *prompb.ReadRequest) (*http.Response, *prompb.ReadResponse) {
+	t.Helper()
+
+	httpReq := httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(readBody(t, req)))
+	httpReq.Header.Set("Content-Encoding", "snappy")
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httpReq)
+	resp := w.Result()
+
+	rr := &prompb.ReadResponse{}
+	if resp.StatusCode == http.StatusOK {
+		assert.Equal(t, "application/x-protobuf", resp.Header.Get("Content-Type"))
+		assert.Equal(t, "snappy", resp.Header.Get("Content-Encoding"))
+
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		decoded, err := snappy.Decode(nil, raw)
+		require.NoError(t, err)
+		require.NoError(t, rr.Unmarshal(decoded))
+	}
+
+	return resp, rr
+}
+
+func TestReadSamples(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	series := &prompb.TimeSeries{
+		Labels: []prompb.Label{
+			{Name: "__name__", Value: "up"},
+			{Name: "job", Value: "a"},
+		},
+		Samples: []prompb.Sample{
+			{Timestamp: 1000, Value: 1},
+			{Timestamp: 2000, Value: 2},
+		},
+	}
+
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		return []*prompb.TimeSeries{series}, nil
+	}
+
+	req := &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: "up",
+		}},
+	}}}
+
+	resp, rr := doRead(t, h, req)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, rr.Results, 1)
+	assert.Equal(t, series, rr.Results[0].Timeseries[0])
+}
+
+func TestReadTwoQueriesOrder(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		name := q.GetMatchers()[0].GetValue()
+		return []*prompb.TimeSeries{{
+			Labels:  []prompb.Label{{Name: "__name__", Value: name}},
+			Samples: []prompb.Sample{{Timestamp: 1000, Value: 1}},
+		}}, nil
+	}
+
+	req := &prompb.ReadRequest{Queries: []*prompb.Query{
+		{Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: "a",
+		}}},
+		{Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: "b",
+		}}},
+	}}
+
+	resp, rr := doRead(t, h, req)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, rr.Results, 2)
+	require.Len(t, rr.Results[0].Timeseries, 1)
+	require.Len(t, rr.Results[1].Timeseries, 1)
+	assert.Equal(t, "a", rr.Results[0].Timeseries[0].Labels[0].Value)
+	assert.Equal(t, "b", rr.Results[1].Timeseries[0].Labels[0].Value)
+}
+
+func TestReadNilHints(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	called := false
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		called = true
+		assert.Nil(t, q.Hints)
+		return nil, nil
+	}
+
+	req := &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: "up",
+		}},
+		// no Hints
+	}}}
+
+	resp, rr := doRead(t, h, req)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.True(t, called)
+	require.Len(t, rr.Results, 1)
+	assert.Empty(t, rr.Results[0].Timeseries)
+}
+
+func TestReadBadSnappy(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	// single 0xff byte: incomplete snappy varint header
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader([]byte{0xff})))
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestReadBadProto(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	// valid snappy of garbage that is not a valid prompb.ReadRequest
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(
+		http.MethodPost, testReadPath,
+		bytes.NewReader(snappy.Encode(nil, []byte{0xff, 0xff, 0xff, 0xff})),
+	))
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestReadTooLarge(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(
+		http.MethodPost, testReadPath,
+		bytes.NewReader(make([]byte, maxReadRequestSize+1)),
+	))
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+}
+
+func TestReadSnappyBomb(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	// snappy block with a varint header claiming more than maxReadRequestDecodedSize
+	var buf bytes.Buffer
+	var vbuf [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(vbuf[:], uint64(maxReadRequestDecodedSize)+1)
+	buf.Write(vbuf[:n])
+	buf.Write([]byte("junk"))
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, testReadPath, &buf))
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+}
+
+func TestReadMethodNotAllowed(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, testReadPath, nil))
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// any other path is not served
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/query", nil))
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestReadOnlyNegativeMatchers(t *testing.T) {
+	// a closed local port: any ClickHouse access would fail here, so a 400
+	// proves the rejection happens before the first query
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+
+	cfg := &config.Config{
+		ClickHouse: config.ClickHouse{
+			URL:          "http://" + addr,
+			TaggedTable:  "graphite_tagged",
+			IndexTimeout: time.Second,
+			QueryParams: []config.QueryParam{{
+				URL:         "http://" + addr,
+				DataTimeout: time.Second,
+				Limiter:     limiter.NoopLimiter{},
+			}},
+		},
+	}
+
+	h := NewReadHandler(cfg)
+
+	const wantErr = "at least one matcher must select a non-empty value"
+
+	tests := []struct {
+		name     string
+		matchers []*prompb.LabelMatcher
+	}{
+		{
+			name:     "NEQ only",
+			matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_NEQ, Name: "job", Value: "x"}},
+		},
+		{
+			name:     "EQ with empty value",
+			matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_EQ, Name: "job", Value: ""}},
+		},
+		{
+			name:     "RE matching the empty string",
+			matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_RE, Name: "job", Value: ".*"}},
+		},
+		{
+			name: "NEQ and RE matching the empty string",
+			matchers: []*prompb.LabelMatcher{
+				{Type: prompb.LabelMatcher_NEQ, Name: "job", Value: "x"},
+				{Type: prompb.LabelMatcher_RE, Name: "instance", Value: ".*"},
+			},
+		},
+		{
+			name:     "no matchers",
+			matchers: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(
+				http.MethodPost, testReadPath,
+				bytes.NewReader(readBody(t, &prompb.ReadRequest{Queries: []*prompb.Query{{
+					Matchers: tt.matchers,
+				}}})),
+			))
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), wantErr)
+		})
+	}
+
+	t.Run("positive matcher reaches ClickHouse", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(
+			http.MethodPost, testReadPath,
+			bytes.NewReader(readBody(t, &prompb.ReadRequest{Queries: []*prompb.Query{{
+				Matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_EQ, Name: "__name__", Value: "up"}},
+			}}})),
+		))
+
+		// ClickHouse is unreachable on the closed port, so the request must
+		// fail with something other than 400 (or success)
+		assert.NotEqual(t, http.StatusBadRequest, w.Code)
+		assert.NotEqual(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestReadReleasesSlotOnCancel(t *testing.T) {
+	cfg := &config.Config{
+		Prometheus: config.Prometheus{RemoteReadConcurrencyLimit: 1},
+	}
+	h := NewReadHandler(cfg)
+	require.Equal(t, 1, cap(h.sem))
+
+	reqBody := readBody(t, &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_EQ, Name: "__name__", Value: "up"}},
+	}}})
+
+	started := make(chan struct{})
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		h.ServeHTTP(httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(reqBody)).WithContext(ctx))
+	}()
+
+	<-started
+	cancel()
+	<-firstDone // first request aborted, its slot must be released
+
+	// now the second request must be served promptly
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		return []*prompb.TimeSeries{{
+			Labels:  []prompb.Label{{Name: "__name__", Value: "up"}},
+			Samples: []prompb.Sample{{Timestamp: 1000, Value: 1}},
+		}}, nil
+	}
+
+	w2 := httptest.NewRecorder()
+	secondDone := make(chan int)
+	go func() {
+		h.ServeHTTP(w2, httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(reqBody)))
+		secondDone <- w2.Code
+	}()
+
+	select {
+	case code := <-secondDone:
+		assert.Equal(t, http.StatusOK, code)
+	case <-time.After(time.Second):
+		t.Fatal("second request did not complete within 1s: concurrency slot was not released")
+	}
+}
+
+func TestReadConcurrencyFull(t *testing.T) {
+	cfg := &config.Config{
+		Prometheus: config.Prometheus{RemoteReadConcurrencyLimit: 1},
+	}
+	h := NewReadHandler(cfg)
+	require.Equal(t, 1, cap(h.sem))
+
+	h.sem <- struct{}{} // hold the only slot
+	defer func() { <-h.sem }()
+
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		t.Error("fetch must not run while the concurrency limit is full")
+		return nil, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, testReadPath,
+		bytes.NewReader(readBody(t, &prompb.ReadRequest{Queries: []*prompb.Query{{
+			Matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_EQ, Name: "__name__", Value: "up"}},
+		}}}))).WithContext(ctx)
+	h.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+}
+
+func TestQueryTimeRange(t *testing.T) {
+	// fixed for stable results; restored after the test
+	timeNow = func() time.Time {
+		// 2022-11-29 09:30:47 UTC
+		return time.Unix(1669714247, 0)
+	}
+	t.Cleanup(func() {
+		timeNow = time.Now
+	})
+
+	cfg := &config.Config{
+		ClickHouse: config.ClickHouse{
+			TaggedAutocompleDays: 4,
+		},
+	}
+
+	tests := []struct {
+		name      string
+		startMs   int64
+		endMs     int64
+		wantFrom  int64
+		wantUntil int64
+	}{
+		{
+			name:      "default from/until",
+			wantFrom:  1669368647, // timeNow() - config.Clickhouse.TaggedAutocompleDays
+			wantUntil: 1669714247, // timeNow() result
+		},
+		{
+			name:      "start/end set",
+			startMs:   1669453200000,
+			endMs:     1669626000000,
+			wantFrom:  1669453200,
+			wantUntil: 1669626000,
+		},
+		{
+			name: "start/end overflow ClickHouse Date range",
+			// ClickHouse supported range of values by the Date type:  [1970-01-01, 2149-06-06]
+			startMs:   5662310400001,
+			endMs:     5662310400100,
+			wantFrom:  1669368647, // timeNow() - config.Clickhouse.TaggedAutocompleDays
+			wantUntil: 1669714247, // timeNow() result
+		},
+		{
+			name:      "start only, until defaults",
+			startMs:   1669453200000,
+			wantFrom:  1669453200,
+			wantUntil: 1669714247,
+		},
+		{
+			name:      "end only, from defaults",
+			endMs:     1669626000000,
+			wantFrom:  1669280400, // until - TaggedAutocompleDays
+			wantUntil: 1669626000,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			q := &prompb.Query{
+				StartTimestampMs: tt.startMs,
+				EndTimestampMs:   tt.endMs,
+			}
+
+			gotFrom, gotUntil := queryTimeRange(cfg, q)
+			assert.Equal(t, tt.wantFrom, gotFrom, fmt.Sprintf("from: want %d, got %d", tt.wantFrom, gotFrom))
+			assert.Equal(t, tt.wantUntil, gotUntil, fmt.Sprintf("until: want %d, got %d", tt.wantUntil, gotUntil))
+		})
+	}
+}

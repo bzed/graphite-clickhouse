@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"net/url"
 	"os"
 	"regexp"
 	"regexp/syntax"
@@ -405,8 +404,6 @@ sample-thereafter = 12
 
 	// Prometheus
 	expected.Prometheus = Prometheus{Listen: ":9092", ExternalURLRaw: "https://server:3456/uri", PageTitle: "Prometheus Time Series", LookbackDelta: 5 * time.Minute, RemoteReadConcurrencyLimit: 10}
-	u, _ := url.Parse(expected.Prometheus.ExternalURLRaw)
-	expected.Prometheus.ExternalURL = u
 	assert.Equal(t, expected.Prometheus, config.Prometheus)
 
 	// Debug
@@ -717,8 +714,6 @@ sample-thereafter = 12
 
 	// Prometheus
 	expected.Prometheus = Prometheus{Listen: ":9092", ExternalURLRaw: "https://server:3456/uri", PageTitle: "Prometheus Time Series", LookbackDelta: 5 * time.Minute, RemoteReadConcurrencyLimit: 10}
-	u, _ := url.Parse(expected.Prometheus.ExternalURLRaw)
-	expected.Prometheus.ExternalURL = u
 	assert.Equal(t, expected.Prometheus, config.Prometheus)
 
 	// Debug
@@ -1044,8 +1039,6 @@ sample-thereafter = 12
 
 	// Prometheus
 	expected.Prometheus = Prometheus{Listen: ":9092", ExternalURLRaw: "https://server:3456/uri", PageTitle: "Prometheus Time Series", LookbackDelta: 5 * time.Minute, RemoteReadConcurrencyLimit: 10}
-	u, _ := url.Parse(expected.Prometheus.ExternalURLRaw)
-	expected.Prometheus.ExternalURL = u
 	assert.Equal(t, expected.Prometheus, config.Prometheus)
 
 	// Debug
@@ -1325,5 +1318,35 @@ func TestClickHouse_Validate(t *testing.T) {
 				t.Errorf("ClickHouse.Validate() error = %v, wantErr %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestPrometheusDeprecatedKeys(t *testing.T) {
+	// with -exact-config semantics an old config file with the removed
+	// [prometheus] keys still loads
+	f, err := os.CreateTemp(t.TempDir(), "gch-deprecations-*.conf")
+	require.NoError(t, err)
+	defer f.Close()
+
+	_, err = f.WriteString(`
+[prometheus]
+page-title = "x"
+external-url = "http://example.invalid/"
+lookback-delta = "5m"
+`)
+	require.NoError(t, err)
+
+	cfg, _, err := ReadConfig(f.Name(), true)
+	require.NoError(t, err)
+	assert.Equal(t, "x", cfg.Prometheus.PageTitle)
+
+	// each non-zero value yields a deprecation entry
+	d := map[string]error{}
+	checkDeprecations(cfg, d)
+
+	for _, key := range []string{"external-url", "page-title", "lookback-delta"} {
+		require.NotNil(t, d[key], "expected a deprecation entry for %s", key)
+		assert.Contains(t, d[key].Error(), key)
+		assert.Contains(t, d[key].Error(), "ignored")
 	}
 }

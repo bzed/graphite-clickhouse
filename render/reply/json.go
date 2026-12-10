@@ -129,5 +129,5 @@ func (*JSON) Reply(w http.ResponseWriter, r *http.Request, multiData data.CHResp
 	}
 
 	response := marshalJSON(mfr)
-	w.Write(response)
+	_, _ = w.Write(response)
 }

@@ -63,7 +63,10 @@ func (e *ExternalData) SetDebug(debugDir string, perm os.FileMode) {
 }
 
 // buildBody returns multiform body, content type header and error
-func (e *ExternalData) buildBody(ctx context.Context, u *url.URL) (*bytes.Buffer, string, error) {
+// user is the ClickHouse user for the debug dump (empty if none); the credentials
+// are already removed from the URL by extractCredentials, so the debug command
+// re-adds the user as a header, never the password.
+func (e *ExternalData) buildBody(ctx context.Context, u *url.URL, user string) (*bytes.Buffer, string, error) {
 	body := new(bytes.Buffer)
 	header := ""
 	writer := multipart.NewWriter(body)
@@ -103,12 +106,12 @@ func (e *ExternalData) buildBody(ctx context.Context, u *url.URL) (*bytes.Buffer
 	header = writer.FormDataContentType()
 	du := *u
 	// Do not lock the execution by debugging process
-	go e.debugDump(ctx, du)
+	go e.debugDump(ctx, du, user)
 
 	return body, header, nil
 }
 
-func (e *ExternalData) debugDump(ctx context.Context, u url.URL) {
+func (e *ExternalData) debugDump(ctx context.Context, u url.URL, user string) {
 	if e.debug == nil || !scope.Debug(ctx, "External-Data") {
 		// Do not dump if the settings are not set
 		return
@@ -117,6 +120,11 @@ func (e *ExternalData) debugDump(ctx context.Context, u url.URL) {
 	requestID := scope.RequestID(ctx)
 	logger := scope.Logger(ctx)
 	command := "curl "
+
+	if user != "" {
+		// the key is never printed, only the user
+		command += "-H 'X-ClickHouse-User: " + user + "' "
+	}
 
 	for _, t := range e.Tables {
 		filename := path.Join(e.debug.dir, fmt.Sprintf("ext-%v:%v.%v", t.Name, requestID, t.Format))

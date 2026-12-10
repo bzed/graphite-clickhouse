@@ -1,85 +1,65 @@
-name: Upload Packages to new release
+name: Release
 
 on:
   release:
     types:
       - published
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  NFPM_VERSION: v2.49.1
+
 jobs:
   build:
-    name: Build
+    name: Build and attach packages
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload release assets
     env:
-      BINARY: ${{ github.event.repository.name }}
       CGO_ENABLED: 0
-
-    outputs:
-      matrix: ${{ steps.build.outputs.matrix }}
     steps:
-    - name: Set up Go
-      uses: actions/setup-go@v5
-      with:
-        go-version: ^1
+      - uses: actions/checkout@v7
 
-    - uses: actions/checkout@v4
-      name: Checkout
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
 
-    - name: Test
-      run: make test
-      env:
-        CGO_ENABLED: 1
+      - name: Check version
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(grep 'const Version' graphite-clickhouse.go | cut -d'"' -f2)
+          echo "source version $version, tag $TAG_NAME"
+          [ "v$version" = "$TAG_NAME" ]
 
-    - name: Build packages
-      id: build
-      run: |
-        go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.40.0
-        make nfpm-deb nfpm-rpm
-        make sum-files
-        ARTIFACTS=
-        # Upload all deb and rpm packages
-        for package in *deb *rpm; do ARTIFACTS=${ARTIFACTS}\"$package\",\ ; done
-        echo ::set-output name=matrix::{\"file\": [${ARTIFACTS} \"sha256sum\", \"md5sum\"]}
+      - name: Test
+        run: go test -race -count=1 ./...
+        env:
+          CGO_ENABLED: 1
 
-    - name: Check version
-      id: check_version
-      run: |
-        ./out/${BINARY}-linux-amd64 -version
-        [ v$(./out/${BINARY}-linux-amd64 -version) = ${{ github.event.release.tag_name }} ]
+      - name: Build packages
+        run: |
+          go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}"
+          make nfpm-deb nfpm-rpm
+          make sum-files
+          ./out/graphite-clickhouse-linux-amd64 -version
 
-    - name: Artifact
-      id: artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: packages
-        retention-days: 1
-        path: |
-          *.deb
-          *.rpm
-          sha256sum
-          md5sum
+      - name: Push packages to the stable repo
+        run: make packagecloud-stable
+        env:
+          PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}
 
-    - name: Push packages to the stable repo
-      run: make packagecloud-stable
-      env:
-        PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}
-
-  upload:
-    needs: build
-    runs-on: ubuntu-latest
-    strategy:
-      matrix: ${{fromJson(needs.build.outputs.matrix)}}
-    steps:
-    - name: Download artifact
-      uses: actions/download-artifact@v4.1.7
-      with:
-        name: packages
-    - name: Upload ${{ matrix.file }}
-      id: upload
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ github.event.release.upload_url }}
-        asset_path: ${{ matrix.file }}
-        asset_name: ${{ matrix.file }}
-        asset_content_type: application/octet-stream
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v3
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            *.deb
+            *.rpm
+            sha256sum
+            md5sum

@@ -15,12 +15,14 @@ import (
 )
 
 type rollupRulesResponseRecord struct {
-	RuleType  RuleType `json:"rule_type"`
-	Regexp    string   `json:"regexp"`
-	Function  string   `json:"function"`
-	Age       string   `json:"age"`
-	Precision string   `json:"precision"`
-	IsDefault int      `json:"is_default"`
+	RuleType RuleType `json:"rule_type"`
+	Regexp   string   `json:"regexp"`
+	Function string   `json:"function"`
+	// json.Number: ClickHouse quotes UInt64 in JSON only when
+	// output_format_json_quote_64bit_integers=1 (no longer the default)
+	Age       json.Number `json:"age"`
+	Precision json.Number `json:"precision"`
+	IsDefault int         `json:"is_default"`
 }
 type rollupRulesResponse struct {
 	Data []rollupRulesResponseRecord `json:"data"`
@@ -39,12 +41,12 @@ func parseJson(body []byte) (*Rules, error) {
 	}
 
 	makeRetention := func(d *rollupRulesResponseRecord) (Retention, error) {
-		age, err := strconv.ParseInt(d.Age, 10, 32)
+		age, err := strconv.ParseInt(d.Age.String(), 10, 32)
 		if err != nil {
 			return Retention{}, err
 		}
 
-		prec, err := strconv.ParseInt(d.Precision, 10, 32)
+		prec, err := strconv.ParseInt(d.Precision.String(), 10, 32)
 		if err != nil {
 			return Retention{}, err
 		}

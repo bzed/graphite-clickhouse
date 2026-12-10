@@ -1,91 +1,42 @@
-//go:build !noprom
-// +build !noprom
-
 package prometheus
 
 import (
-	"context"
-	"log"
+	"fmt"
+	"net"
 	"net/http"
 	"time"
 
-	"github.com/grafana/regexp"
 	"github.com/lomik/graphite-clickhouse/config"
-	"github.com/lomik/zapwriter"
-	"github.com/prometheus/client_golang/prometheus"
-	promConfig "github.com/prometheus/prometheus/config"
-	"github.com/prometheus/prometheus/notifier"
-	"github.com/prometheus/prometheus/promql"
-	"github.com/prometheus/prometheus/rules"
-	"github.com/prometheus/prometheus/scrape"
-	"github.com/prometheus/prometheus/web"
-	"github.com/prometheus/prometheus/web/ui"
-
-	uiStatic "github.com/lomik/prometheus-ui-static"
-	"github.com/prometheus/common/assets"
 )
 
-func Run(config *config.Config) error {
-	// use precompiled static from github.com/lomik/prometheus-ui-static
-	ui.Assets = http.FS(assets.New(uiStatic.EmbedFS))
+// run builds the remote_read server, binds cfg.Prometheus.Listen
+// synchronously and starts serving in the background. It returns the bound
+// address and the server so tests can talk to it and shut it down.
+func run(cfg *config.Config) (net.Addr, *http.Server, error) {
+	mux := http.NewServeMux()
+	mux.Handle(readPath, NewReadHandler(cfg))
 
-	zapLogger := &logger{
-		z: zapwriter.Logger("prometheus"),
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 
-	storage := newStorage(config)
-
-	corsOrigin, err := regexp.Compile("^$")
+	l, err := net.Listen("tcp", cfg.Prometheus.Listen)
 	if err != nil {
-		return err
+		return nil, nil, fmt.Errorf("prometheus listen %q: %w", cfg.Prometheus.Listen, err)
 	}
 
-	queryEngine := promql.NewEngine(promql.EngineOpts{
-		Logger:        zapLogger,
-		Timeout:       time.Minute,
-		MaxSamples:    50000000,
-		LookbackDelta: config.Prometheus.LookbackDelta,
-	})
+	go func() { _ = srv.Serve(l) }()
 
-	scrapeManager, err := scrape.NewManager(&scrape.Options{}, zapLogger, storage, prometheus.DefaultRegisterer)
-	if err != nil {
-		return err
-	}
+	return l.Addr(), srv, nil
+}
 
-	rulesManager := rules.NewManager(&rules.ManagerOptions{
-		Logger:     zapLogger,
-		Appendable: storage,
-		Queryable:  storage,
-	})
-
-	notifierManager := notifier.NewManager(&notifier.Options{}, zapLogger)
-
-	promHandler := web.New(zapLogger, &web.Options{
-		ListenAddress:              config.Prometheus.Listen,
-		MaxConnections:             500,
-		Storage:                    storage,
-		ExemplarStorage:            &nopExemplarQueryable{},
-		ExternalURL:                config.Prometheus.ExternalURL,
-		RoutePrefix:                "/",
-		QueryEngine:                queryEngine,
-		ScrapeManager:              scrapeManager,
-		RuleManager:                rulesManager,
-		Flags:                      make(map[string]string),
-		LocalStorage:               storage,
-		Gatherer:                   &nopGatherer{},
-		Notifier:                   notifierManager,
-		CORSOrigin:                 corsOrigin,
-		PageTitle:                  config.Prometheus.PageTitle,
-		LookbackDelta:              config.Prometheus.LookbackDelta,
-		RemoteReadConcurrencyLimit: config.Prometheus.RemoteReadConcurrencyLimit,
-	})
-
-	promHandler.ApplyConfig(&promConfig.Config{})
-	promHandler.SetReady(true)
-
-	go func() {
-		log.Fatal(promHandler.Run(context.Background(), nil, ""))
-	}()
-
-	return nil
+// Run serves the Prometheus remote_read API on cfg.Prometheus.Listen.
+// This is the only interface graphite-clickhouse offers to Prometheus:
+// point the remote_write receiver of carbon-clickhouse at it and point
+// Grafana/Prometheus at a real Prometheus server for queries.
+func Run(cfg *config.Config) error {
+	_, _, err := run(cfg)
+	return err
 }

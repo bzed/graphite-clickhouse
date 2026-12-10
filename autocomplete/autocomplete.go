@@ -60,7 +60,7 @@ func dateString(autocompleteDays int, tm time.Time) (string, string) {
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Don't process, if the tagged table is not set
 	if h.config.ClickHouse.TaggedTable == "" {
-		w.Write([]byte{'[', ']'})
+		_, _ = w.Write([]byte{'[', ']'})
 		return
 	}
 
@@ -277,7 +277,7 @@ func (h *Handler) ServeTags(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	r.ParseMultipartForm(1024 * 1024)
+	_ = r.ParseMultipartForm(1024 * 1024)
 	tagPrefix := r.FormValue("tagPrefix")
 	limitStr := r.FormValue("limit")
 	limit := 10000
@@ -496,7 +496,7 @@ func (h *Handler) ServeTags(w http.ResponseWriter, r *http.Request) {
 
 	metricsCount = int64(len(tags))
 
-	w.Write(b)
+	_, _ = w.Write(b)
 }
 
 // func taggedValuesQuery(tag string, exprs []string, valuePrefix string, limit int) []string {
@@ -562,7 +562,7 @@ func (h *Handler) ServeValues(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	r.ParseMultipartForm(1024 * 1024)
+	_ = r.ParseMultipartForm(1024 * 1024)
 
 	tag := r.FormValue("tag")
 	if tag == "name" {
@@ -750,5 +750,5 @@ func (h *Handler) ServeValues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Write(b)
+	_, _ = w.Write(b)
 }

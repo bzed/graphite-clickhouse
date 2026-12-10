@@ -40,6 +40,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	i.WriteJSON(w)
+	_ = i.WriteJSON(w)
 	i.Close()
 }

@@ -14,11 +14,9 @@ import (
 	"github.com/msaf1980/go-stringutils"
 )
 
-var (
-	ClickhouseContainerName = "clickhouse-server-gch-test"
-	ClickhouseOldImage      = "yandex/clickhouse-server"
-	ClickhouseDefaultImage  = "clickhouse/clickhouse-server"
-)
+const ClickhouseDefaultImage = "docker.io/clickhouse/clickhouse-server"
+
+var ClickhouseContainerName = "clickhouse-server-gch-test"
 
 type Clickhouse struct {
 	Version    string `toml:"version"`
@@ -50,20 +48,7 @@ func (c *Clickhouse) CheckConfig(rootDir string) error {
 	}
 
 	if c.DockerImage == "" {
-		if c.Version == "latest" {
-			c.DockerImage = ClickhouseDefaultImage
-		} else {
-			splitV := strings.Split(c.Version, ".")
-
-			majorV, err := strconv.Atoi(splitV[0])
-			if err != nil {
-				c.DockerImage = ClickhouseDefaultImage
-			} else if majorV >= 21 {
-				c.DockerImage = ClickhouseDefaultImage
-			} else {
-				c.DockerImage = ClickhouseOldImage
-			}
-		}
+		c.DockerImage = ClickhouseDefaultImage
 	}
 
 	return nil
@@ -90,7 +75,14 @@ func (c *Clickhouse) Start() (string, error) {
 
 	chStart := []string{"run", "-d",
 		"--name", c.container,
+		"--label", "graphite-ch-e2e=1",
 		"--ulimit", "nofile=262144:262144",
+		// New clickhouse-server images restrict the passwordless "default"
+		// user to localhost via users.d/default-user.xml written by the
+		// entrypoint. The e2e tests connect from the carbon-clickhouse
+		// container, so keep the fixtures' users.xml as the only source of
+		// user definitions.
+		"-e", "CLICKHOUSE_SKIP_USER_SETUP=1",
 		"-p", port + ":8123",
 		// "-e", "TZ=" + tz, // workaround for TZ=":/etc/localtime"
 		"-v", c.Dir + "/config.xml:/etc/clickhouse-server/config.xml",

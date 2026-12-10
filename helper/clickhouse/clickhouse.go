@@ -57,10 +57,14 @@ func (e *ErrWithDescr) PrependDescription(test string) {
 	e.data = test + e.data
 }
 
-var ErrInvalidTimeRange = errors.New("Invalid or empty time range")
-var ErrUvarintRead = errors.New("ReadUvarint: Malformed array")
-var ErrUvarintOverflow = errors.New("ReadUvarint: varint overflows a 64-bit integer")
-var ErrClickHouseResponse = errors.New("Malformed response from clickhouse")
+//nolint:staticcheck // ST1005: text is matched by prefix in extractClickhouseError and returned in HTTP error bodies
+var (
+	ErrInvalidTimeRange = errors.New("Invalid or empty time range")
+	//nolint:staticcheck // ST1005: text is matched by prefix in ClickHouse client errors and returned in HTTP error bodies
+	ErrClickHouseResponse = errors.New("Malformed response from clickhouse")
+	ErrUvarintRead        = errors.New("ReadUvarint: Malformed array")
+	ErrUvarintOverflow    = errors.New("ReadUvarint: varint overflows a 64-bit integer")
+)
 
 func extractClickhouseError(e string) (int, string) {
 	if strings.HasPrefix(e, "clickhouse response status 500: Code:") || strings.HasPrefix(e, "Malformed response from clickhouse") {
@@ -71,7 +75,9 @@ func extractClickhouseError(e string) (int, string) {
 			}
 
 			return http.StatusForbidden, "Storage read limit " + e
-		} else if start := strings.Index(e, ": Memory limit "); start != -1 {
+		} else if strings.Contains(e, ": Memory limit ") || strings.Contains(e, "(MEMORY_LIMIT_EXCEEDED)") {
+			// ClickHouse < 23: "Memory limit (for query) exceeded"
+			// current ClickHouse: "Query memory limit exceeded" / "User memory limit exceeded"
 			return http.StatusForbidden, "Storage read limit for memory"
 		} else if strings.HasPrefix(e, "clickhouse response status 500: Code: 170,") {
 			// distributed table configuration error
@@ -92,7 +98,7 @@ func extractClickhouseError(e string) (int, string) {
 }
 
 func HandleError(w http.ResponseWriter, err error) (status int, queueFail bool) {
-	status = http.StatusOK
+	// every branch below sets status before returning
 	errStr := err.Error()
 
 	if err == ErrInvalidTimeRange {
@@ -279,6 +285,9 @@ func reader(ctx context.Context, dsn string, query string, postBody io.Reader, e
 		return
 	}
 
+	// credentials must never stay in the URL: it ends up in error messages and logs
+	chUser, chPassword, hasCreds := extractCredentials(p)
+
 	var b [8]byte
 
 	binary.LittleEndian.PutUint64(b[:], rand.Uint64())
@@ -303,7 +312,7 @@ func reader(ctx context.Context, dsn string, query string, postBody io.Reader, e
 		q.Set("query", query)
 		p.RawQuery = q.Encode()
 
-		postBody, contentHeader, err = extData.buildBody(ctx, p)
+		postBody, contentHeader, err = extData.buildBody(ctx, p, chUser)
 		if err != nil {
 			return
 		}
@@ -316,6 +325,10 @@ func reader(ctx context.Context, dsn string, query string, postBody io.Reader, e
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, postBody)
 	if err != nil {
 		return
+	}
+
+	if hasCreds {
+		setCredentialHeaders(req.Header, chUser, chPassword)
 	}
 
 	req.Header.Add("User-Agent", scope.ClickhouseUserAgent(ctx))

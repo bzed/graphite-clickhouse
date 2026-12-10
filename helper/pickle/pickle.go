@@ -18,46 +18,46 @@ func NewWriter(w io.Writer) *Writer {
 }
 
 func (p *Writer) Mark() {
-	p.w.Write([]byte{'('})
+	_, _ = p.w.Write([]byte{'('})
 }
 
 func (p *Writer) Stop() {
-	p.w.Write([]byte{'.'})
+	_, _ = p.w.Write([]byte{'.'})
 }
 
 func (p *Writer) Append() {
-	p.w.Write([]byte{'a'})
+	_, _ = p.w.Write([]byte{'a'})
 }
 
 func (p *Writer) SetItem() {
-	p.w.Write([]byte{'s'})
+	_, _ = p.w.Write([]byte{'s'})
 }
 
 func (p *Writer) List() {
-	p.w.Write([]byte{'(', 'l'})
+	_, _ = p.w.Write([]byte{'(', 'l'})
 }
 
 func (p *Writer) Dict() {
-	p.w.Write([]byte{'(', 'd'})
+	_, _ = p.w.Write([]byte{'(', 'd'})
 }
 
 func (p *Writer) TupleEnd() {
-	p.w.Write([]byte{'t'})
+	_, _ = p.w.Write([]byte{'t'})
 }
 
 func (p *Writer) Bytes(byt []byte) {
 	l := len(byt)
 
 	if l < 256 {
-		p.w.Write([]byte{'U', byte(l)})
+		_, _ = p.w.Write([]byte{'U', byte(l)})
 	} else {
 		var b [5]byte
 		b[0] = 'T'
 		binary.LittleEndian.PutUint32(b[1:5], uint32(l))
-		p.w.Write(b[:])
+		_, _ = p.w.Write(b[:])
 	}
 
-	p.w.Write(byt)
+	_, _ = p.w.Write(byt)
 }
 
 func (p *Writer) String(v string) {
@@ -65,12 +65,12 @@ func (p *Writer) String(v string) {
 }
 
 func (p *Writer) Uint32(v uint32) {
-	p.w.Write([]byte{'J'})
+	_, _ = p.w.Write([]byte{'J'})
 
 	var b [4]byte
 
 	binary.LittleEndian.PutUint32(b[:], v)
-	p.w.Write(b[:])
+	_, _ = p.w.Write(b[:])
 }
 
 func (p *Writer) AppendFloat64(v float64) {
@@ -82,19 +82,19 @@ func (p *Writer) AppendFloat64(v float64) {
 
 	binary.BigEndian.PutUint64(b[1:10], u)
 
-	p.w.Write(b[:])
+	_, _ = p.w.Write(b[:])
 }
 
 func (p *Writer) AppendNulls(count int) {
 	for i := 0; i < count; i++ {
-		p.w.Write([]byte{'N', 'a'})
+		_, _ = p.w.Write([]byte{'N', 'a'})
 	}
 }
 
 func (p *Writer) Bool(b bool) {
 	if b {
-		p.w.Write([]byte{'I', '0', '1', '\n'})
+		_, _ = p.w.Write([]byte{'I', '0', '1', '\n'})
 	} else {
-		p.w.Write([]byte{'I', '0', '0', '\n'})
+		_, _ = p.w.Write([]byte{'I', '0', '0', '\n'})
 	}
 }

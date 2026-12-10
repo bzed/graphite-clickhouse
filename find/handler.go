@@ -76,7 +76,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	r.ParseMultipartForm(1024 * 1024)
+	_ = r.ParseMultipartForm(1024 * 1024)
 
 	format := r.FormValue("format")
 	if format == "carbonapi_v3_pb" {
@@ -230,15 +230,15 @@ func (h *Handler) Reply(w http.ResponseWriter, r *http.Request, f *Find) (status
 
 	switch r.FormValue("format") {
 	case "json":
-		f.WriteJSON(w)
+		_ = f.WriteJSON(w)
 	case "pickle":
-		f.WritePickle(w)
+		_ = f.WritePickle(w)
 	case "protobuf":
 		w.Header().Set("Content-Type", "application/x-protobuf")
-		f.WriteProtobuf(w)
+		_ = f.WriteProtobuf(w)
 	case "carbonapi_v3_pb":
 		w.Header().Set("Content-Type", "application/x-protobuf")
-		f.WriteProtobufV3(w)
+		_ = f.WriteProtobufV3(w)
 	default:
 		status = http.StatusInternalServerError
 		http.Error(w, "Failed to parse request: unhandled formatter", status)

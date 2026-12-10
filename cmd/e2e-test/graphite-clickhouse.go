@@ -28,6 +28,11 @@ type GraphiteClickhouse struct {
 	configFile string    `toml:"-"`
 	address    string    `toml:"-"`
 	cmd        *exec.Cmd `toml:"-"`
+
+	// promAddress is the free 0.0.0.0 address for the [prometheus] listen of
+	// this test's graphite-clickhouse template ({{ .PROM_ADDR }}), reachable
+	// from the Prometheus container through the host gateway
+	promAddress string `toml:"-"`
 }
 
 func (c *GraphiteClickhouse) Start(testDir, chURL, chProxyURL, chTLSURL string) error {
@@ -56,6 +61,12 @@ func (c *GraphiteClickhouse) Start(testDir, chURL, chProxyURL, chTLSURL string) 
 		return err
 	}
 
+	c.promAddress, err = getFreeTCPPort("0.0.0.0")
+	if err != nil {
+		c.Cleanup()
+		return err
+	}
+
 	c.TestDir, err = filepath.Abs(testDir)
 	if err != nil {
 		return err
@@ -76,6 +87,7 @@ func (c *GraphiteClickhouse) Start(testDir, chURL, chProxyURL, chTLSURL string) 
 		GCH_ADDR           string
 		GCH_DIR            string
 		TEST_DIR           string
+		PROM_ADDR          string
 	}{
 		CLICKHOUSE_URL:     chURL,
 		CLICKHOUSE_TLS_URL: chTLSURL,
@@ -83,6 +95,7 @@ func (c *GraphiteClickhouse) Start(testDir, chURL, chProxyURL, chTLSURL string) 
 		GCH_ADDR:           c.address,
 		GCH_DIR:            c.storeDir,
 		TEST_DIR:           c.TestDir,
+		PROM_ADDR:          c.promAddress,
 	}
 
 	c.configFile = path.Join(c.storeDir, "graphite-clickhouse.conf")
@@ -162,6 +175,12 @@ func (c *GraphiteClickhouse) Cleanup() {
 
 func (c *GraphiteClickhouse) URL() string {
 	return "http://" + c.address
+}
+
+// PromAddress returns the address graphite-clickhouse listens on for the
+// Prometheus remote_read api in this test (0.0.0.0:<port>).
+func (c *GraphiteClickhouse) PromAddress() string {
+	return c.promAddress
 }
 
 func (c *GraphiteClickhouse) Cmd() string {

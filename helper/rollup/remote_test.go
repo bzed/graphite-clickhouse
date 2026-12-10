@@ -1,22 +1,11 @@
 package rollup
 
 import (
-	"encoding/json"
 	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
-
-func assertJsonEqual(t *testing.T, expected string, actual string) {
-	var e, a interface{}
-
-	assert := assert.New(t)
-	assert.NoError(json.Unmarshal([]byte(expected), &e))
-	assert.NoError(json.Unmarshal([]byte(actual), &a))
-
-	assert.Equal(e, a)
-}
 
 func TestParseJson(t *testing.T) {
 	response := `{
@@ -122,6 +111,14 @@ func TestParseJson(t *testing.T) {
 
 	r, err := parseJson([]byte(response))
 	assert.NotNil(r)
+	assert.NoError(err)
+	assert.Equal(expected, r)
+
+	// ClickHouse >= 25.x writes UInt64 unquoted by default
+	unquoted := regexp.MustCompile(`"(age|precision)": "(\d+)"`).ReplaceAllString(response, `"$1": $2`)
+	assert.NotEqual(response, unquoted)
+
+	r, err = parseJson([]byte(unquoted))
 	assert.NoError(err)
 	assert.Equal(expected, r)
 }

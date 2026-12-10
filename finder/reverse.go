@@ -96,10 +96,10 @@ func (r *ReverseFinder) Abs(v []byte) []byte {
 	return v
 }
 
-func (f *ReverseFinder) Bytes() ([]byte, error) {
-	return f.wrapped.Bytes()
+func (r *ReverseFinder) Bytes() ([]byte, error) {
+	return r.wrapped.Bytes()
 }
 
-func (f *ReverseFinder) Stats() []metrics.FinderStat {
-	return f.wrapped.Stats()
+func (r *ReverseFinder) Stats() []metrics.FinderStat {
+	return r.wrapped.Stats()
 }

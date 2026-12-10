@@ -44,8 +44,6 @@ func setCarbonlinkClient(config *config.Carbonlink) {
 		),
 		config.TotalTimeout,
 	}
-
-	return
 }
 
 // queryCarbonlink returns callable result fetcher
@@ -75,7 +73,7 @@ func queryCarbonlink(parentCtx context.Context, carbonlink *carbonlinkClient, me
 
 		result := point.NewPoints()
 
-		if res != nil && len(res) > 0 {
+		if len(res) > 0 {
 			tm := uint32(time.Now().Unix())
 
 			for metric, points := range res {

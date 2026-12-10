@@ -1,16 +1,13 @@
 package finder
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lomik/graphite-clickhouse/config"
 	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
-	chtest "github.com/lomik/graphite-clickhouse/helper/tests/clickhouse"
 )
 
 func TestTagsMakeSQL(t *testing.T) {
@@ -53,74 +50,5 @@ func TestTagsMakeSQL(t *testing.T) {
 		}
 
 		assert.Equal(test.sql, sql, testName)
-	}
-}
-
-func _TestTags(t *testing.T) {
-	assert := assert.New(t)
-
-	mockData := [][]byte{[]byte("mock")}
-
-	type w []string
-
-	mock := w{"mock"}
-	empty := w{}
-
-	table := []struct {
-		query          string
-		expectedList   []string
-		expectedSeries []string
-	}{
-		// not tagged query
-		{"", mock, mock},
-		{"t*", mock, mock},
-		{"hello.*", mock, mock},
-
-		// list root
-		{"*", w{"_tag.", "mock"}, mock},
-
-		// info about _tag "directory"
-		{"_tag", w{"_tag."}, empty},
-		{"_tag.*", w{"_tag.t1.", "_tag.t2."}, empty},
-		{"_tag.t1", w{"_tag.t1.", "_tag.t2."}, empty},
-		{"_tag.t1.*", w{"_tag.t1.", "_tag.t2."}, empty},
-		{"_tag.t1._tag.*", w{"_tag.t1.", "_tag.t2."}, empty},
-		{"_tag.t1._tag.param=", w{"_tag.t1.", "_tag.t2."}, empty},
-		{"_tag.t1._tag.param=.value", w{"_tag.t1.", "_tag.t2."}, empty},
-		{"_tag.t1._tag.param=.value.*", w{"_tag.t1.", "_tag.t2."}, empty},
-
-		// {"hello", []string{"hello."}, []string{}},
-		// {"hello.*", []string{"hello.world"}, []string{"world"}},
-		// {"*.*", []string{"hello.world"}, []string{"world"}},
-		// {"*404*", []string{}, []string{}},
-		// {"*404*.*", []string{}, []string{}},
-		// {"hello.[bad regexp", []string{}, []string{}},
-	}
-
-	for _, test := range table {
-		testName := fmt.Sprintf("query: %#v", test.query)
-
-		srv := chtest.NewTestServer()
-
-		m := NewMockFinder(mockData)
-		f := WrapTag(m, srv.URL, "graphite_tag", clickhouse.Options{Timeout: time.Second, ConnectTimeout: time.Second})
-
-		config := config.New()
-		f.Execute(context.Background(), config, test.query, 0, 0)
-
-		list := make([]string, 0)
-		for _, r := range f.List() {
-			list = append(list, string(r))
-		}
-
-		series := make([]string, 0)
-		for _, r := range f.Series() {
-			series = append(series, string(r))
-		}
-
-		assert.Equal(test.expectedList, list, testName+", list")
-		assert.Equal(test.expectedSeries, series, testName+", series")
-
-		srv.Close()
 	}
 }

@@ -10,15 +10,15 @@ precision = "10s"
 #dir = "tests/clickhouse/rollup"
 
 [[test.clickhouse]]
-version = "21.3"
+version = "25.8"
 dir = "tests/clickhouse/rollup"
 
 [[test.clickhouse]]
-version = "22.8"
+version = "26.8"
 dir = "tests/clickhouse/rollup"
 
 [[test.clickhouse]]
-version = "24.2"
+version = "latest"
 dir = "tests/clickhouse/rollup"
 
 [test.carbon_clickhouse]

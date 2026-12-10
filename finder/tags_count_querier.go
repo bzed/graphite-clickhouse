@@ -153,12 +153,12 @@ func parseTag1CountRow(s string) (string, string, int, error) {
 	return tag, val, cnt, nil
 }
 
-func (t *TagCountQuerier) List() [][]byte {
-	if t.body == nil {
+func (tcq *TagCountQuerier) List() [][]byte {
+	if tcq.body == nil {
 		return [][]byte{}
 	}
 
-	rows := bytes.Split(t.body, []byte{'\n'})
+	rows := bytes.Split(tcq.body, []byte{'\n'})
 
 	skip := 0
 

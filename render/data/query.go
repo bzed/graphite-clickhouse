@@ -410,8 +410,6 @@ func (c *conditions) setStep(cStep *commonStep) {
 
 	step = dry.Max(rStep, dry.Ceil(c.Until-c.From, c.MaxDataPoints))
 	c.step = dry.CeilToMultiplier(step, rStep)
-
-	return
 }
 
 func (c *conditions) setFromUntil() {

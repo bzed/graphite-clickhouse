@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math/rand"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -293,8 +292,6 @@ func TestCutMetricsIntoParts(t *testing.T) {
 
 func TestCutMetricsIntoPartsRandom(t *testing.T) {
 	require := require.New(t)
-
-	rand.Seed(time.Now().UnixNano())
 
 	for n := 0; n < 1000; n++ {
 		metricList := make([]Metric, rand.Intn(100))
