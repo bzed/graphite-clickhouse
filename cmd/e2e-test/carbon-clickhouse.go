@@ -10,6 +10,8 @@ import (
 	"text/template"
 )
 
+const CchDefaultImage = "localhost/carbon-clickhouse:e2e"
+
 var CchContainerName = "carbon-clickhouse-gch-test"
 
 type CarbonClickhouse struct {
@@ -29,10 +31,6 @@ type CarbonClickhouse struct {
 func (c *CarbonClickhouse) Start(testDir, clickhouseURL string) (string, error) {
 	if len(c.Version) == 0 {
 		c.Version = "latest"
-	}
-
-	if len(c.DockerImage) == 0 {
-		c.DockerImage = "ghcr.io/go-graphite/carbon-clickhouse"
 	}
 
 	var err error
@@ -88,18 +86,10 @@ func (c *CarbonClickhouse) Start(testDir, clickhouseURL string) (string, error) 
 
 	tz := os.Getenv("TZ")
 
-	cchStart := []string{"run", "-d",
-		"--name", c.container,
-		"-p", c.address + ":2003",
-		"-v", c.storeDir + ":/etc/carbon-clickhouse",
-		// TZ, need to be same as graphite-clickhouse for prevent bugs, ike issue #184
-		"-v", "/etc/timezone:/etc/timezone:ro",
-		"-v", "/etc/localtime:/etc/localtime:ro",
-		"-e", "TZ=" + tz,
-		"--network", DockerNetwork,
-	}
+	_, tzErr := os.Stat("/etc/timezone")
+	haveTimezoneFile := tzErr == nil
 
-	cchStart = append(cchStart, c.DockerImage+":"+c.Version)
+	cchStart := c.runArgs(DockerBinary, os.Getuid(), os.Getgid(), tz, haveTimezoneFile)
 
 	cmd := exec.Command(DockerBinary, cchStart...)
 
@@ -112,6 +102,58 @@ func (c *CarbonClickhouse) Start(testDir, clickhouseURL string) (string, error) 
 	}
 
 	return string(out), err
+}
+
+// imageRef returns the container image to run: the configured image, $CCH_IMAGE
+// or CchDefaultImage, in that order. The version tag is appended only when the
+// image reference does not already contain a tag (`:` after the last `/`).
+func (c *CarbonClickhouse) imageRef() string {
+	image := c.DockerImage
+	if image == "" {
+		image = os.Getenv("CCH_IMAGE")
+	}
+	if image == "" {
+		image = CchDefaultImage
+	}
+
+	if i := strings.LastIndexByte(image, '/'); i < 0 || !strings.Contains(image[i+1:], ":") {
+		return image + ":" + c.Version
+	}
+
+	return image
+}
+
+// runArgs returns everything after the docker binary for `docker run`.
+// uid, gid, tz and haveTimezoneFile are passed in so the function stays pure;
+// Start computes them.
+func (c *CarbonClickhouse) runArgs(docker string, uid, gid int, tz string, haveTimezoneFile bool) []string {
+	cchStart := []string{"run", "-d",
+		"--name", c.container,
+		"--label", "graphite-ch-e2e=1",
+		"-p", c.address + ":2003",
+		"-v", c.storeDir + ":/etc/carbon-clickhouse",
+	}
+
+	if filepath.Base(docker) == "podman" {
+		// rootless podman maps the container user to the invoking user
+		cchStart = append(cchStart, "--userns=keep-id")
+	} else {
+		cchStart = append(cchStart, "--user", fmt.Sprintf("%d:%d", uid, gid))
+	}
+
+	if haveTimezoneFile {
+		cchStart = append(cchStart, "-v", "/etc/timezone:/etc/timezone:ro")
+	}
+
+	cchStart = append(cchStart,
+		// TZ, need to be same as graphite-clickhouse for prevent bugs, ike issue #184
+		"-v", "/etc/localtime:/etc/localtime:ro",
+		"-e", "TZ="+tz,
+		"--network", DockerNetwork,
+		c.imageRef(),
+	)
+
+	return cchStart
 }
 
 func (c *CarbonClickhouse) Stop(delete bool) (string, error) {

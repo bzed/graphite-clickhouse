@@ -14,11 +14,9 @@ import (
 	"github.com/msaf1980/go-stringutils"
 )
 
-var (
-	ClickhouseContainerName = "clickhouse-server-gch-test"
-	ClickhouseOldImage      = "yandex/clickhouse-server"
-	ClickhouseDefaultImage  = "clickhouse/clickhouse-server"
-)
+const ClickhouseDefaultImage = "docker.io/clickhouse/clickhouse-server"
+
+var ClickhouseContainerName = "clickhouse-server-gch-test"
 
 type Clickhouse struct {
 	Version    string `toml:"version"`
@@ -50,20 +48,7 @@ func (c *Clickhouse) CheckConfig(rootDir string) error {
 	}
 
 	if c.DockerImage == "" {
-		if c.Version == "latest" {
-			c.DockerImage = ClickhouseDefaultImage
-		} else {
-			splitV := strings.Split(c.Version, ".")
-
-			majorV, err := strconv.Atoi(splitV[0])
-			if err != nil {
-				c.DockerImage = ClickhouseDefaultImage
-			} else if majorV >= 21 {
-				c.DockerImage = ClickhouseDefaultImage
-			} else {
-				c.DockerImage = ClickhouseOldImage
-			}
-		}
+		c.DockerImage = ClickhouseDefaultImage
 	}
 
 	return nil
@@ -90,6 +75,7 @@ func (c *Clickhouse) Start() (string, error) {
 
 	chStart := []string{"run", "-d",
 		"--name", c.container,
+		"--label", "graphite-ch-e2e=1",
 		"--ulimit", "nofile=262144:262144",
 		"-p", port + ":8123",
 		// "-e", "TZ=" + tz, // workaround for TZ=":/etc/localtime"
