@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"net/url"
 )
 
 func (c *ClickHouse) MarshalJSON() ([]byte, error) {
@@ -11,15 +10,17 @@ func (c *ClickHouse) MarshalJSON() ([]byte, error) {
 	// make copy
 	a := *c
 
-	u, err := url.Parse(a.URL)
-	if err != nil {
-		a.URL = "<parse error>"
-	} else {
-		if _, isSet := u.User.Password(); isSet {
-			u.User = url.UserPassword(u.User.Username(), "xxxxxx")
+	a.URL = RedactURL(a.URL)
+
+	if len(a.QueryParams) > 0 {
+		queryParams := make([]QueryParam, len(a.QueryParams))
+		copy(queryParams, a.QueryParams)
+
+		for i := range queryParams {
+			queryParams[i].URL = RedactURL(queryParams[i].URL)
 		}
 
-		a.URL = u.String()
+		a.QueryParams = queryParams
 	}
 
 	return json.Marshal((*ClickHouseRaw)(&a))

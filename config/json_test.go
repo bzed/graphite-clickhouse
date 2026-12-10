@@ -17,6 +17,6 @@ func TestClickhouseUrlPassword(t *testing.T) {
 	assert.NoError(err)
 
 	assert.NoError(json.Unmarshal(b, &result))
-	assert.Equal("http://user:xxxxxx@localhost:8123/?param=value", result["url"].(string))
+	assert.Equal("http://user:xxxxx@localhost:8123/?param=value", result["url"].(string))
 	assert.Equal("http://user:qwerty@localhost:8123/?param=value", c.URL)
 }

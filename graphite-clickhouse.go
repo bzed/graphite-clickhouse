@@ -570,27 +570,7 @@ func main() {
 		io.WriteString(w, "Graphite-clickhouse is alive.\n")
 	})
 	mux.Handle("/health", app.Handler(healthcheck.NewHandler(cfg)))
-	mux.HandleFunc("/debug/config", func(w http.ResponseWriter, r *http.Request) {
-		status := http.StatusOK
-		start := time.Now()
-
-		accessLogger := scope.LoggerWithHeaders(r.Context(), r, app.config.Common.HeadersToLog)
-
-		defer func() {
-			d := time.Since(start)
-			logs.AccessLog(accessLogger, app.config, r, status, d, time.Duration(0), false, false)
-		}()
-
-		b, err := json.MarshalIndent(cfg, "", "  ")
-		if err != nil {
-			status = http.StatusInternalServerError
-			http.Error(w, err.Error(), status)
-
-			return
-		}
-
-		w.Write(b)
-	})
+	mux.HandleFunc("/debug/config", debugConfigHandler(cfg))
 
 	if cfg.Prometheus.Listen != "" {
 		if err := prometheus.Run(cfg); err != nil {
@@ -649,4 +629,29 @@ func main() {
 	exitWait.Wait()
 
 	logger.Info("stop graphite-clickhouse")
+}
+
+// debugConfigHandler serves /debug/config with all ClickHouse URLs redacted
+func debugConfigHandler(cfg *config.Config) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		status := http.StatusOK
+		start := time.Now()
+
+		accessLogger := scope.LoggerWithHeaders(r.Context(), r, cfg.Common.HeadersToLog)
+
+		defer func() {
+			d := time.Since(start)
+			logs.AccessLog(accessLogger, cfg, r, status, d, time.Duration(0), false, false)
+		}()
+
+		b, err := json.MarshalIndent(cfg.Redacted(), "", "  ")
+		if err != nil {
+			status = http.StatusInternalServerError
+			http.Error(w, err.Error(), status)
+
+			return
+		}
+
+		w.Write(b)
+	}
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -66,7 +67,9 @@ func (a *SDType) UnmarshalJSON(data []byte) error {
 }
 
 func (a *SDType) MarshalJSON() ([]byte, error) {
-	return []byte(a.String()), nil
+	// json.Marshal of the string, not the raw bytes: an empty SDName is valid JSON
+	// as "" but not as raw marshal output
+	return json.Marshal(a.String())
 }
 
 func (a *SDType) String() string {
@@ -267,11 +270,12 @@ type ClickHouse struct {
 func clickhouseURLValidate(chURL string) (*url.URL, error) {
 	u, err := url.Parse(chURL)
 	if err != nil {
-		return nil, fmt.Errorf("error %q in url %q", err.Error(), chURL)
+		// do not let the error message contain the credentials from the DSN
+		return nil, fmt.Errorf("error %s in url %q", strings.ReplaceAll(err.Error(), chURL, RedactURL(chURL)), RedactURL(chURL))
 	} else if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("scheme not supported in url %q", chURL)
+		return nil, fmt.Errorf("scheme not supported in url %q", RedactURL(chURL))
 	} else if strings.Contains(u.RawQuery, " ") {
-		return nil, fmt.Errorf("space not allowed in url %q", chURL)
+		return nil, fmt.Errorf("space not allowed in url %q", RedactURL(chURL))
 	}
 
 	return u, nil
@@ -602,7 +606,9 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 		}
 
 		if cfg.ClickHouse.QueryParams[i].Duration == 0 {
-			return nil, nil, fmt.Errorf("query duration param not set for: %+v", cfg.ClickHouse.QueryParams[i])
+			qp := cfg.ClickHouse.QueryParams[i]
+			qp.URL = RedactURL(qp.URL)
+			return nil, nil, fmt.Errorf("query duration param not set for: %+v", qp)
 		}
 
 		if cfg.ClickHouse.QueryParams[i].DataTimeout == 0 {

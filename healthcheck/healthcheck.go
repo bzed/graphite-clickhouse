@@ -5,11 +5,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/lomik/graphite-clickhouse/config"
+	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
 	"github.com/lomik/graphite-clickhouse/pkg/scope"
 	"github.com/msaf1980/go-stringutils"
 	"go.uber.org/zap"
@@ -67,14 +67,34 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Timeout: 2 * time.Second,
 			}
 
-			var u string
-			if pos := strings.Index(h.config.ClickHouse.URL, "/?"); pos > 0 {
-				u = h.config.ClickHouse.URL[:pos+2] + "query=" + url.QueryEscape(query)
-			} else {
-				u = h.config.ClickHouse.URL + "/?query=" + url.QueryEscape(query)
+			p, err := url.Parse(h.config.ClickHouse.URL)
+			if err != nil {
+				// do not print the URL: it may contain credentials
+				logger.Error("healthcheck error",
+					zap.String("error", "invalid clickhouse url"),
+				)
+				atomic.StoreInt32(&h.failed, 1)
+				break
 			}
 
-			req, _ := http.NewRequest(http.MethodGet, u, nil)
+			chUser, chPassword, hasCreds := clickhouse.ExtractCredentials(p)
+
+			q := p.Query()
+			q.Set("query", query)
+			p.RawQuery = q.Encode()
+
+			req, err := http.NewRequest(http.MethodGet, p.String(), nil)
+			if err != nil {
+				logger.Error("healthcheck error",
+					zap.Error(err),
+				)
+				atomic.StoreInt32(&h.failed, 1)
+				break
+			}
+
+			if hasCreds {
+				clickhouse.SetCredentialHeaders(req.Header, chUser, chPassword)
+			}
 
 			resp, err := client.Do(req)
 			if err != nil {

@@ -73,7 +73,7 @@ func TestBuildBody(t *testing.T) {
 	for _, tt := range [][]ExternalTable{tables, tables[0:1], tables[1:]} {
 		extData := NewExternalData(tt...)
 		u := &url.URL{}
-		body, header, err := extData.buildBody(context.Background(), u)
+		body, header, err := extData.buildBody(context.Background(), u, "")
 		assert.NoError(t, err, "body is not built")
 		assert.Regexp(t, "^multipart/form-data; boundary=[A-Fa-f0-9]+$", header, "header does not match")
 		contentID := strings.TrimPrefix(header, "multipart/form-data; boundary=")
@@ -116,7 +116,7 @@ func TestDebugDump(t *testing.T) {
 	extData.SetDebug(dir, 0640)
 
 	u := url.URL{}
-	extData.debugDump(ctx, u)
+	extData.debugDump(ctx, u, "")
 
 	for _, table := range extData.Tables {
 		dumpFile := filepath.Join(dir, fmt.Sprintf("ext-%v:%v.%v", table.Name, reqID, table.Format))
