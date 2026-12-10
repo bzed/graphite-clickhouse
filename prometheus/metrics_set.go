@@ -32,7 +32,7 @@ func (s *metric) Iterator(iterator chunkenc.Iterator) chunkenc.Iterator {
 }
 
 func (s *metric) Labels() labels.Labels {
-	return Labels(s.name)
+	return promLabels(s.name)
 }
 
 // Err returns the current error.

@@ -194,5 +194,5 @@ func (s *series) name() string {
 }
 
 func (s *series) Labels() labels.Labels {
-	return Labels(s.name())
+	return promLabels(s.name())
 }
