@@ -41,6 +41,19 @@ import (
 // Version of graphite-clickhouse
 const Version = "0.14.0"
 
+const (
+	// maxRequestBodySize is the maximum request body size (in bytes) the main
+	// HTTP API accepts. Requests over the limit are rejected with 413.
+	maxRequestBodySize = 16 << 20
+
+	// httpReadHeaderTimeout bounds the time to read request headers
+	// (slowloris protection).
+	httpReadHeaderTimeout = 10 * time.Second
+
+	// httpIdleTimeout bounds how long an idle keep-alive connection is kept.
+	httpIdleTimeout = 2 * time.Minute
+)
+
 func init() {
 	scope.Version = Version
 }
@@ -92,6 +105,42 @@ var (
 	BuildVersion = "(development build)"
 	srv          *http.Server
 )
+
+// newServer builds an *http.Server with hardened timeouts on addr.
+func newServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		IdleTimeout:       httpIdleTimeout,
+	}
+}
+
+// limitBody rejects requests whose declared body size exceeds
+// maxRequestBodySize with 413 up front, and caps reads of bodies with an
+// unknown length (chunked transfer encoding) at the same limit.
+//
+// http.MaxBytesHandler alone only makes oversize body reads fail and leaves
+// it to each handler to turn that into an error; most handlers here parse
+// forms and would answer 400 (or ignore the error), so the Content-Length
+// check has to happen before the handler runs. The remaining gap — an
+// oversized chunked body that reaches a handler which writes before noticing
+// the read failure — is accepted: such clients can still be capped on
+// bandwidth, just not answered with a clean 413.
+func limitBody(h http.Handler) http.Handler {
+	capped := http.MaxBytesHandler(h, maxRequestBodySize)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > maxRequestBodySize {
+			w.Header().Set("Connection", "close")
+			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+
+			return
+		}
+
+		capped.ServeHTTP(w, r)
+	})
+}
 
 func sdList(name string, args []string) {
 	descr := "List registered nodes in SD"
@@ -542,7 +591,7 @@ func main() {
 			listen = *pprof
 		}
 
-		go func() { log.Fatal(http.ListenAndServe(listen, nil)) }()
+		go func() { log.Fatal(newServer(listen, nil).ListenAndServe()) }()
 	}
 
 	/* CONSOLE COMMANDS start */
@@ -558,19 +607,7 @@ func main() {
 
 	app := App{config: cfg}
 
-	mux := http.NewServeMux()
-	mux.Handle("/_internal/capabilities/", app.Handler(capabilities.NewHandler(cfg)))
-	mux.Handle("/metrics/find/", app.Handler(find.NewHandler(cfg)))
-	mux.Handle("/metrics/index.json", app.Handler(index.NewHandler(cfg)))
-	mux.Handle("/render/", app.Handler(render.NewHandler(cfg)))
-	mux.Handle("/tags/autoComplete/tags", app.Handler(autocomplete.NewTags(cfg)))
-	mux.Handle("/tags/autoComplete/values", app.Handler(autocomplete.NewValues(cfg)))
-	mux.HandleFunc("/alive", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		io.WriteString(w, "Graphite-clickhouse is alive.\n")
-	})
-	mux.Handle("/health", app.Handler(healthcheck.NewHandler(cfg)))
-	mux.HandleFunc("/debug/config", debugConfigHandler(cfg))
+	mux := newMux(cfg, &app)
 
 	if cfg.Prometheus.Listen != "" {
 		if err := prometheus.Run(cfg); err != nil {
@@ -584,10 +621,7 @@ func main() {
 
 	var exitWait sync.WaitGroup
 
-	srv = &http.Server{
-		Addr:    cfg.Common.Listen,
-		Handler: mux,
-	}
+	srv = newServer(cfg.Common.Listen, mux)
 
 	exitWait.Add(1)
 
@@ -629,6 +663,26 @@ func main() {
 	exitWait.Wait()
 
 	logger.Info("stop graphite-clickhouse")
+}
+
+// newMux builds the main HTTP handler graph (metrics API, health, debug
+// endpoints) wrapped in the request body limit.
+func newMux(cfg *config.Config, app *App) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/_internal/capabilities/", app.Handler(capabilities.NewHandler(cfg)))
+	mux.Handle("/metrics/find/", app.Handler(find.NewHandler(cfg)))
+	mux.Handle("/metrics/index.json", app.Handler(index.NewHandler(cfg)))
+	mux.Handle("/render/", app.Handler(render.NewHandler(cfg)))
+	mux.Handle("/tags/autoComplete/tags", app.Handler(autocomplete.NewTags(cfg)))
+	mux.Handle("/tags/autoComplete/values", app.Handler(autocomplete.NewValues(cfg)))
+	mux.HandleFunc("/alive", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, "Graphite-clickhouse is alive.\n")
+	})
+	mux.Handle("/health", app.Handler(healthcheck.NewHandler(cfg)))
+	mux.HandleFunc("/debug/config", debugConfigHandler(cfg))
+
+	return limitBody(mux)
 }
 
 // debugConfigHandler serves /debug/config with all ClickHouse URLs redacted
