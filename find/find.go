@@ -51,7 +51,7 @@ func (f *Find) WritePickle(w io.Writer) error {
 	rows := f.result.List()
 
 	if len(rows) == 0 { // empty
-		w.Write(pickle.EmptyList)
+		_, _ = w.Write(pickle.EmptyList)
 		return nil
 	}
 
@@ -136,7 +136,9 @@ func (f *Find) WriteProtobuf(w io.Writer) error {
 		return err
 	}
 
-	w.Write(body)
+	if _, err := w.Write(body); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -192,7 +194,9 @@ func (f *Find) WriteProtobufV3(w io.Writer) error {
 		return err
 	}
 
-	w.Write(body)
+	if _, err := w.Write(body); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -239,7 +243,9 @@ func (f *Find) WriteJSON(w io.Writer) error {
 
 	sb.WriteString("]\r\n")
 
-	w.Write(sb.Bytes())
+	if _, err := w.Write(sb.Bytes()); err != nil {
+		return err
+	}
 
 	return nil
 }

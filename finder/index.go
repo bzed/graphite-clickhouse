@@ -276,9 +276,7 @@ func makeList(rows [][]byte, onlySeries bool) [][]byte {
 
 	resRows := make([][]byte, len(rows))
 
-	for i := 0; i < len(rows); i++ {
-		resRows[i] = rows[i]
-	}
+	copy(resRows, rows)
 
 	return resRows
 }

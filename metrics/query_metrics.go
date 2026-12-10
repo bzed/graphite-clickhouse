@@ -52,8 +52,8 @@ func InitQueryMetrics(table string, c *Config) *QueryMetrics {
 
 	if c != nil && Graphite != nil {
 		queryMetric.RequestsH = metrics.NewVSumHistogram(c.BucketsWidth, c.BucketsLabels).SetNameTotal("")
-		metrics.Register("query."+table+".all.requests", queryMetric.RequestsH)
-		metrics.Register("query."+table+".all.errors", queryMetric.Errors)
+		_ = metrics.Register("query."+table+".all.requests", queryMetric.RequestsH)
+		_ = metrics.Register("query."+table+".all.errors", queryMetric.Errors)
 
 		if len(c.RangeS) > 0 {
 			queryMetric.RangeS = c.RangeS
@@ -62,9 +62,9 @@ func InitQueryMetrics(table string, c *Config) *QueryMetrics {
 
 			for i := range c.RangeS {
 				queryMetric.RangeMetrics[i].RequestsH = metrics.NewVSumHistogram(c.BucketsWidth, c.BucketsLabels).SetNameTotal("")
-				metrics.Register("query."+table+"."+queryMetric.RangeNames[i]+".requests", queryMetric.RangeMetrics[i].RequestsH)
+				_ = metrics.Register("query."+table+"."+queryMetric.RangeNames[i]+".requests", queryMetric.RangeMetrics[i].RequestsH)
 				queryMetric.RangeMetrics[i].Errors = metrics.NewCounter()
-				metrics.Register("query."+table+"."+queryMetric.RangeNames[i]+".errors", queryMetric.RangeMetrics[i].Errors)
+				_ = metrics.Register("query."+table+"."+queryMetric.RangeNames[i]+".errors", queryMetric.RangeMetrics[i].Errors)
 				queryMetric.RangeMetrics[i].ReadRowsName = "query." + table + "." + queryMetric.RangeNames[i] + ".read_rows"
 				queryMetric.RangeMetrics[i].ReadBytesName = "query." + table + "." + queryMetric.RangeNames[i] + ".read_bytes"
 				queryMetric.RangeMetrics[i].ChReadRowsName = "query." + table + "." + queryMetric.RangeNames[i] + ".ch_read_rows"
@@ -84,15 +84,15 @@ func SendQueryRead(r *QueryMetrics, from, until, durationMs, read_rows, read_byt
 	r.RequestsH.Add(durationMs)
 
 	if ch_read_rows > 0 {
-		Gstatsd.Timing(r.ChReadBytesName, ch_read_bytes, 1.0)
-		Gstatsd.Timing(r.ChReadRowsName, ch_read_rows, 1.0)
+		_ = Gstatsd.Timing(r.ChReadBytesName, ch_read_bytes, 1.0)
+		_ = Gstatsd.Timing(r.ChReadRowsName, ch_read_rows, 1.0)
 	}
 
 	if err {
 		r.Errors.Add(1)
 	} else {
-		Gstatsd.Timing(r.ReadBytesName, read_bytes, 1.0)
-		Gstatsd.Timing(r.ReadRowsName, read_rows, 1.0)
+		_ = Gstatsd.Timing(r.ReadBytesName, read_bytes, 1.0)
+		_ = Gstatsd.Timing(r.ReadRowsName, read_rows, 1.0)
 	}
 
 	if len(r.RangeS) > 0 {
@@ -100,15 +100,15 @@ func SendQueryRead(r *QueryMetrics, from, until, durationMs, read_rows, read_byt
 		r.RangeMetrics[fromPos].RequestsH.Add(durationMs)
 
 		if ch_read_rows > 0 {
-			Gstatsd.Timing(r.RangeMetrics[fromPos].ChReadBytesName, ch_read_bytes, 1.0)
-			Gstatsd.Timing(r.RangeMetrics[fromPos].ChReadRowsName, ch_read_rows, 1.0)
+			_ = Gstatsd.Timing(r.RangeMetrics[fromPos].ChReadBytesName, ch_read_bytes, 1.0)
+			_ = Gstatsd.Timing(r.RangeMetrics[fromPos].ChReadRowsName, ch_read_rows, 1.0)
 		}
 
 		if err {
 			r.RangeMetrics[fromPos].Errors.Add(1)
 		} else {
-			Gstatsd.Timing(r.RangeMetrics[fromPos].ReadBytesName, read_bytes, 1.0)
-			Gstatsd.Timing(r.RangeMetrics[fromPos].ReadRowsName, read_rows, 1.0)
+			_ = Gstatsd.Timing(r.RangeMetrics[fromPos].ReadBytesName, read_bytes, 1.0)
+			_ = Gstatsd.Timing(r.RangeMetrics[fromPos].ReadRowsName, read_rows, 1.0)
 		}
 	}
 }

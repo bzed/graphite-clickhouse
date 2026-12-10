@@ -42,7 +42,7 @@ func (*Pickle) Reply(w http.ResponseWriter, r *http.Request, multiData data.CHRe
 	}()
 
 	if data.AM.Len() == 0 {
-		w.Write(graphitePickle.EmptyList)
+		_, _ = w.Write(graphitePickle.EmptyList)
 		return
 	}
 

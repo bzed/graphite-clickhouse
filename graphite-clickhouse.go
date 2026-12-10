@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/rand"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"runtime"
 	"runtime/debug"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -61,7 +59,6 @@ func init() {
 type LogResponseWriter struct {
 	http.ResponseWriter
 	status int
-	cached bool
 }
 
 func (w *LogResponseWriter) WriteHeader(status int) {
@@ -153,7 +150,7 @@ func sdList(name string, args []string) {
 		fmt.Fprintf(os.Stderr, "Usage of %s %s:\n", name, flagName)
 		flagSet.PrintDefaults()
 	}
-	flagSet.Parse(args)
+	_ = flagSet.Parse(args)
 
 	if *help || flagSet.NArg() > 0 {
 		flagSet.Usage()
@@ -196,7 +193,7 @@ func sdDelete(name string, args []string) {
 		fmt.Fprintf(os.Stderr, "Usage of %s %s:\n", name, flagName)
 		flagSet.PrintDefaults()
 	}
-	flagSet.Parse(args)
+	_ = flagSet.Parse(args)
 
 	if *help || flagSet.NArg() > 0 {
 		flagSet.Usage()
@@ -217,9 +214,6 @@ func sdDelete(name string, args []string) {
 			os.Exit(1)
 		}
 
-		hostname, _ := os.Hostname()
-		hostname, _, _ = strings.Cut(hostname, ".")
-
 		if err = s.Clear("", ""); err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
 			os.Exit(1)
@@ -239,7 +233,7 @@ func sdEvict(name string, args []string) {
 		flagSet.PrintDefaults()
 		fmt.Fprintf(os.Stderr, "  HOST []string\n    	List of hostnames\n")
 	}
-	flagSet.Parse(args)
+	_ = flagSet.Parse(args)
 
 	if *help {
 		flagSet.Usage()
@@ -261,7 +255,10 @@ func sdEvict(name string, args []string) {
 				os.Exit(1)
 			}
 
-			err = s.Clear("", "")
+			if err = s.Clear("", ""); err != nil {
+				fmt.Fprintln(os.Stderr, err.Error())
+				os.Exit(1)
+			}
 		}
 	}
 }
@@ -277,7 +274,7 @@ func sdExpired(name string, args []string) {
 		fmt.Fprintf(os.Stderr, "Usage of %s %s:\n", name, flagName)
 		flagSet.PrintDefaults()
 	}
-	flagSet.Parse(args)
+	_ = flagSet.Parse(args)
 
 	if *help || flagSet.NArg() > 0 {
 		flagSet.Usage()
@@ -316,7 +313,7 @@ func sdClean(name string, args []string) {
 		fmt.Fprintf(os.Stderr, "Usage of %s %s:\n", name, flagName)
 		flagSet.PrintDefaults()
 	}
-	flagSet.Parse(args)
+	_ = flagSet.Parse(args)
 
 	if *help || flagSet.NArg() > 0 {
 		flagSet.Usage()
@@ -389,7 +386,7 @@ func checkRollupMatch(name string, args []string) {
 		flagSet.PrintDefaults()
 		fmt.Fprintf(os.Stderr, "  METRIC []string\n    	List of metric names\n")
 	}
-	flagSet.Parse(args)
+	_ = flagSet.Parse(args)
 
 	if *help {
 		flagSet.Usage()
@@ -462,8 +459,6 @@ func checkRollupMatch(name string, args []string) {
 }
 
 func main() {
-	rand.Seed(time.Now().UnixNano())
-
 	var err error
 
 	/* CONFIG start */
@@ -656,7 +651,9 @@ func main() {
 		}
 		// initiating the shutdown
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second*10)
-		srv.Shutdown(ctx)
+		if err := srv.Shutdown(ctx); err != nil {
+			logger.Warn("shutdown http server", zap.Error(err))
+		}
 		cancel()
 	}()
 
@@ -677,7 +674,7 @@ func newMux(cfg *config.Config, app *App) http.Handler {
 	mux.Handle("/tags/autoComplete/values", app.Handler(autocomplete.NewValues(cfg)))
 	mux.HandleFunc("/alive", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		io.WriteString(w, "Graphite-clickhouse is alive.\n")
+		_, _ = io.WriteString(w, "Graphite-clickhouse is alive.\n")
 	})
 	mux.Handle("/health", app.Handler(healthcheck.NewHandler(cfg)))
 	mux.HandleFunc("/debug/config", debugConfigHandler(cfg))
@@ -706,6 +703,6 @@ func debugConfigHandler(cfg *config.Config) http.HandlerFunc {
 			return
 		}
 
-		w.Write(b)
+		_, _ = w.Write(b)
 	}
 }

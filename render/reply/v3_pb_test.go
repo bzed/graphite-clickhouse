@@ -123,7 +123,7 @@ func TestV3PBWriteBody(t *testing.T) {
 			var resp v3pb.MultiFetchResponse
 
 			data := b.Bytes()
-			if bytes.Compare(data, correctResp) != 0 {
+			if !bytes.Equal(data, correctResp) {
 				t.Logf("different byte response.\ngot:\n%v\n\nexpected:\n%v", data, correctResp)
 			}
 

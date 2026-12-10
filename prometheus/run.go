@@ -27,7 +27,7 @@ func run(cfg *config.Config) (net.Addr, *http.Server, error) {
 		return nil, nil, fmt.Errorf("prometheus listen %q: %w", cfg.Prometheus.Listen, err)
 	}
 
-	go srv.Serve(l)
+	go func() { _ = srv.Serve(l) }()
 
 	return l.Addr(), srv, nil
 }

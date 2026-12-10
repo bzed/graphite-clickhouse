@@ -554,7 +554,7 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 
 	if len(body) != 0 {
 		// TODO: remove in v0.14
-		if bytes.Index(body, []byte("\n[logging]\n")) != -1 || bytes.Index(body, []byte("[logging]")) == 0 {
+		if bytes.Contains(body, []byte("\n[logging]\n")) || bytes.HasPrefix(body, []byte("[logging]")) {
 			deprecations["logging"] = fmt.Errorf("single [logging] value became multivalue [[logging]]; please, adjust your config")
 
 			body = bytes.ReplaceAll(body, []byte("\n[logging]\n"), []byte("\n[[logging]]\n"))

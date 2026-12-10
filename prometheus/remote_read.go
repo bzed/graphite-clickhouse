@@ -132,7 +132,7 @@ func (h *ReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/x-protobuf")
 	w.Header().Set("Content-Encoding", "snappy")
-	w.Write(snappy.Encode(nil, body))
+	_, _ = w.Write(snappy.Encode(nil, body))
 }
 
 // decodeRequest reads, snappy-decodes and unmarshals the request body.

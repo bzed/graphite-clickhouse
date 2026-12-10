@@ -104,9 +104,11 @@ func (r *Rollup) update() error {
 	return nil
 }
 
+// updateWorker keeps re-fetching rollup rules until the first success
 func (r *Rollup) updateWorker() {
 	for {
-		r.update()
+		// update() logs its own errors; a failed fetch just retries below
+		_ = r.update()
 
 		// If we still have no rules - try every second to fetch them
 		if r.rules == nil {

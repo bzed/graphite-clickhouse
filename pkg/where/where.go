@@ -32,7 +32,7 @@ func GlobExpandSimple(value, prefix string, result *[]string) error {
 			return errs.NewErrorWithCode("malformed glob: "+value, http.StatusBadRequest)
 		}
 
-		if end == -1 || strings.IndexAny(value[start+1:start+end], "{}") != -1 {
+		if end == -1 || strings.ContainsAny(value[start+1:start+end], "{}") {
 			return errs.NewErrorWithCode("malformed glob: "+value, http.StatusBadRequest)
 		}
 
@@ -72,7 +72,7 @@ func GlobToRegexp(g string) string {
 }
 
 func HasWildcard(target string) bool {
-	return strings.IndexAny(target, "[]{}*?") > -1
+	return strings.ContainsAny(target, "[]{}*?")
 }
 
 func IndexLastWildcard(target string) int {

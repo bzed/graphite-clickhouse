@@ -106,7 +106,7 @@ func (sl *WLimiter) Leave(ctx context.Context, s string) {
 // SendDuration send StatsD duration iming
 func (sl *WLimiter) SendDuration(queueMs int64) {
 	if sl.metrics.WaitTimeName != "" {
-		metrics.Gstatsd.Timing(sl.metrics.WaitTimeName, queueMs, 1.0)
+		_ = metrics.Gstatsd.Timing(sl.metrics.WaitTimeName, queueMs, 1.0)
 	}
 }
 

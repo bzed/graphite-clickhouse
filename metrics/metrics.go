@@ -75,8 +75,8 @@ func NewWaitMetric(enable bool, scope, sub string) WaitMetric {
 			WaitErrors:   metrics.NewCounter(),
 			WaitTimeName: scope + "_wait." + sub + ".requests",
 		}
-		metrics.Register(nameRequests, w.Requests)
-		metrics.Register(nameErrors, w.WaitErrors)
+		_ = metrics.Register(nameRequests, w.Requests)
+		_ = metrics.Register(nameErrors, w.WaitErrors)
 
 		return w
 	}
@@ -140,12 +140,12 @@ func initFindCacheMetrics(c *Config) {
 	}
 
 	if c != nil && Graphite != nil {
-		metrics.Register("find_cache_hits", FinderCacheMetrics.CacheHits)
-		metrics.Register("find_cache_misses", FinderCacheMetrics.CacheMisses)
-		metrics.Register("short_cache_hits", ShortCacheMetrics.CacheHits)
-		metrics.Register("short_cache_misses", ShortCacheMetrics.CacheMisses)
-		metrics.Register("default_cache_hits", DefaultCacheMetrics.CacheHits)
-		metrics.Register("default_cache_misses", DefaultCacheMetrics.CacheMisses)
+		_ = metrics.Register("find_cache_hits", FinderCacheMetrics.CacheHits)
+		_ = metrics.Register("find_cache_misses", FinderCacheMetrics.CacheMisses)
+		_ = metrics.Register("short_cache_hits", ShortCacheMetrics.CacheHits)
+		_ = metrics.Register("short_cache_misses", ShortCacheMetrics.CacheMisses)
+		_ = metrics.Register("default_cache_hits", DefaultCacheMetrics.CacheHits)
+		_ = metrics.Register("default_cache_misses", DefaultCacheMetrics.CacheMisses)
 	}
 }
 
@@ -182,19 +182,19 @@ func initFindMetrics(scope string, c *Config, waitQueue bool) *FindMetrics {
 
 	if c != nil && Graphite != nil {
 		requestMetric.RequestsH = metrics.NewVSumHistogram(c.BucketsWidth, c.BucketsLabels).SetNameTotal("")
-		metrics.Register(scope+".all.requests", requestMetric.RequestsH)
-		metrics.Register(scope+".all.errors", requestMetric.Errors)
+		_ = metrics.Register(scope+".all.requests", requestMetric.RequestsH)
+		_ = metrics.Register(scope+".all.errors", requestMetric.Errors)
 
 		if c.ExtendedStat {
-			metrics.Register(scope+".all.requests_status_code.200", requestMetric.Requests200)
-			metrics.Register(scope+".all.requests_status_code.400", requestMetric.Requests400)
-			metrics.Register(scope+".all.requests_status_code.403", requestMetric.Requests403)
-			metrics.Register(scope+".all.requests_status_code.404", requestMetric.Requests404)
-			metrics.Register(scope+".all.requests_status_code.4xx", requestMetric.Requests4xx)
-			metrics.Register(scope+".all.requests_status_code.500", requestMetric.Requests500)
-			metrics.Register(scope+".all.requests_status_code.503", requestMetric.Requests503)
-			metrics.Register(scope+".all.requests_status_code.504", requestMetric.Requests504)
-			metrics.Register(scope+".all.requests_status_code.5xx", requestMetric.Requests5xx)
+			_ = metrics.Register(scope+".all.requests_status_code.200", requestMetric.Requests200)
+			_ = metrics.Register(scope+".all.requests_status_code.400", requestMetric.Requests400)
+			_ = metrics.Register(scope+".all.requests_status_code.403", requestMetric.Requests403)
+			_ = metrics.Register(scope+".all.requests_status_code.404", requestMetric.Requests404)
+			_ = metrics.Register(scope+".all.requests_status_code.4xx", requestMetric.Requests4xx)
+			_ = metrics.Register(scope+".all.requests_status_code.500", requestMetric.Requests500)
+			_ = metrics.Register(scope+".all.requests_status_code.503", requestMetric.Requests503)
+			_ = metrics.Register(scope+".all.requests_status_code.504", requestMetric.Requests504)
+			_ = metrics.Register(scope+".all.requests_status_code.5xx", requestMetric.Requests5xx)
 		}
 
 		if len(c.FindRangeS) > 0 {
@@ -207,8 +207,8 @@ func initFindMetrics(scope string, c *Config, waitQueue bool) *FindMetrics {
 				requestMetric.RangeMetrics[i].Errors = metrics.NewCounter()
 				requestMetric.RangeMetrics[i].MetricsCountName = scope + "." + requestMetric.RangeNames[i] + ".metrics"
 				requestMetric.RangeMetrics[i].PointsCountName = scope + "." + requestMetric.RangeNames[i] + ".points"
-				metrics.Register(scope+"."+c.FindRangeNames[i]+".requests", requestMetric.RangeMetrics[i].RequestsH)
-				metrics.Register(scope+"."+c.FindRangeNames[i]+".errors", requestMetric.RangeMetrics[i].Errors)
+				_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests", requestMetric.RangeMetrics[i].RequestsH)
+				_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".errors", requestMetric.RangeMetrics[i].Errors)
 
 				if c.ExtendedStat {
 					requestMetric.RangeMetrics[i].Requests200 = metrics.NewCounter()
@@ -220,15 +220,15 @@ func initFindMetrics(scope string, c *Config, waitQueue bool) *FindMetrics {
 					requestMetric.RangeMetrics[i].Requests504 = metrics.NewCounter()
 					requestMetric.RangeMetrics[i].Requests5xx = metrics.NewCounter()
 					requestMetric.RangeMetrics[i].Requests4xx = metrics.NewCounter()
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.200", requestMetric.RangeMetrics[i].Requests200)
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.400", requestMetric.RangeMetrics[i].Requests400)
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.403", requestMetric.RangeMetrics[i].Requests403)
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.404", requestMetric.RangeMetrics[i].Requests404)
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.4xx", requestMetric.RangeMetrics[i].Requests4xx)
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.500", requestMetric.RangeMetrics[i].Requests500)
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.503", requestMetric.RangeMetrics[i].Requests503)
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.504", requestMetric.RangeMetrics[i].Requests504)
-					metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.5xx", requestMetric.RangeMetrics[i].Requests5xx)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.200", requestMetric.RangeMetrics[i].Requests200)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.400", requestMetric.RangeMetrics[i].Requests400)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.403", requestMetric.RangeMetrics[i].Requests403)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.404", requestMetric.RangeMetrics[i].Requests404)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.4xx", requestMetric.RangeMetrics[i].Requests4xx)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.500", requestMetric.RangeMetrics[i].Requests500)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.503", requestMetric.RangeMetrics[i].Requests503)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.504", requestMetric.RangeMetrics[i].Requests504)
+					_ = metrics.Register(scope+"."+c.FindRangeNames[i]+".requests_status_code.5xx", requestMetric.RangeMetrics[i].Requests5xx)
 				}
 			}
 		}
@@ -275,20 +275,20 @@ func initRenderMetrics(scope string, c *Config) *RenderMetrics {
 	if c != nil && Graphite != nil {
 		requestMetric.RequestsH = metrics.NewVSumHistogram(c.BucketsWidth, c.BucketsLabels).SetNameTotal("")
 		requestMetric.FinderH = metrics.NewVSumHistogram(c.BucketsWidth, c.BucketsLabels).SetNameTotal("")
-		metrics.Register(scope+".all.requests", requestMetric.RequestsH)
-		metrics.Register(scope+".all.requests_finder", requestMetric.FinderH)
-		metrics.Register(scope+".all.errors", requestMetric.Errors)
+		_ = metrics.Register(scope+".all.requests", requestMetric.RequestsH)
+		_ = metrics.Register(scope+".all.requests_finder", requestMetric.FinderH)
+		_ = metrics.Register(scope+".all.errors", requestMetric.Errors)
 
 		if c.ExtendedStat {
-			metrics.Register(scope+".all.requests_status_code.200", requestMetric.Requests200)
-			metrics.Register(scope+".all.requests_status_code.400", requestMetric.Requests400)
-			metrics.Register(scope+".all.requests_status_code.403", requestMetric.Requests403)
-			metrics.Register(scope+".all.requests_status_code.404", requestMetric.Requests404)
-			metrics.Register(scope+".all.requests_status_code.4xx", requestMetric.Requests4xx)
-			metrics.Register(scope+".all.requests_status_code.500", requestMetric.Requests500)
-			metrics.Register(scope+".all.requests_status_code.503", requestMetric.Requests503)
-			metrics.Register(scope+".all.requests_status_code.504", requestMetric.Requests504)
-			metrics.Register(scope+".all.requests_status_code.5xx", requestMetric.Requests5xx)
+			_ = metrics.Register(scope+".all.requests_status_code.200", requestMetric.Requests200)
+			_ = metrics.Register(scope+".all.requests_status_code.400", requestMetric.Requests400)
+			_ = metrics.Register(scope+".all.requests_status_code.403", requestMetric.Requests403)
+			_ = metrics.Register(scope+".all.requests_status_code.404", requestMetric.Requests404)
+			_ = metrics.Register(scope+".all.requests_status_code.4xx", requestMetric.Requests4xx)
+			_ = metrics.Register(scope+".all.requests_status_code.500", requestMetric.Requests500)
+			_ = metrics.Register(scope+".all.requests_status_code.503", requestMetric.Requests503)
+			_ = metrics.Register(scope+".all.requests_status_code.504", requestMetric.Requests504)
+			_ = metrics.Register(scope+".all.requests_status_code.5xx", requestMetric.Requests5xx)
 		}
 
 		if len(c.RangeS) > 0 {
@@ -302,9 +302,9 @@ func initRenderMetrics(scope string, c *Config) *RenderMetrics {
 				requestMetric.RangeMetrics[i].Errors = metrics.NewCounter()
 				requestMetric.RangeMetrics[i].MetricsCountName = scope + "." + requestMetric.RangeNames[i] + ".metrics"
 				requestMetric.RangeMetrics[i].PointsCountName = scope + "." + requestMetric.RangeNames[i] + ".points"
-				metrics.Register(scope+"."+c.RangeNames[i]+".requests", requestMetric.RangeMetrics[i].RequestsH)
-				metrics.Register(scope+"."+c.RangeNames[i]+".requests_finder", requestMetric.RangeMetrics[i].FinderH)
-				metrics.Register(scope+"."+c.RangeNames[i]+".errors", requestMetric.RangeMetrics[i].Errors)
+				_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests", requestMetric.RangeMetrics[i].RequestsH)
+				_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_finder", requestMetric.RangeMetrics[i].FinderH)
+				_ = metrics.Register(scope+"."+c.RangeNames[i]+".errors", requestMetric.RangeMetrics[i].Errors)
 
 				if c.ExtendedStat {
 					requestMetric.RangeMetrics[i].Requests200 = metrics.NewCounter()
@@ -316,15 +316,15 @@ func initRenderMetrics(scope string, c *Config) *RenderMetrics {
 					requestMetric.RangeMetrics[i].Requests504 = metrics.NewCounter()
 					requestMetric.RangeMetrics[i].Requests5xx = metrics.NewCounter()
 					requestMetric.RangeMetrics[i].Requests4xx = metrics.NewCounter()
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.200", requestMetric.RangeMetrics[i].Requests200)
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.400", requestMetric.RangeMetrics[i].Requests400)
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.403", requestMetric.RangeMetrics[i].Requests403)
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.404", requestMetric.RangeMetrics[i].Requests404)
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.4xx", requestMetric.RangeMetrics[i].Requests4xx)
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.500", requestMetric.RangeMetrics[i].Requests500)
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.503", requestMetric.RangeMetrics[i].Requests503)
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.504", requestMetric.RangeMetrics[i].Requests504)
-					metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.5xx", requestMetric.RangeMetrics[i].Requests5xx)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.200", requestMetric.RangeMetrics[i].Requests200)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.400", requestMetric.RangeMetrics[i].Requests400)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.403", requestMetric.RangeMetrics[i].Requests403)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.404", requestMetric.RangeMetrics[i].Requests404)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.4xx", requestMetric.RangeMetrics[i].Requests4xx)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.500", requestMetric.RangeMetrics[i].Requests500)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.503", requestMetric.RangeMetrics[i].Requests503)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.504", requestMetric.RangeMetrics[i].Requests504)
+					_ = metrics.Register(scope+"."+c.RangeNames[i]+".requests_status_code.5xx", requestMetric.RangeMetrics[i].Requests5xx)
 				}
 			}
 		}
@@ -352,11 +352,11 @@ func SendFindMetrics(r *FindMetrics, statusCode int, durationMs, untilFromS int6
 	case 200:
 		if extended {
 			r.Requests200.Add(1)
-			Gstatsd.Timing(r.MetricsCountName, metricsCount, 1.0)
+			_ = Gstatsd.Timing(r.MetricsCountName, metricsCount, 1.0)
 
 			if fromPos >= 0 {
 				r.RangeMetrics[fromPos].Requests200.Add(1)
-				Gstatsd.Timing(r.RangeMetrics[fromPos].MetricsCountName, metricsCount, 1.0)
+				_ = Gstatsd.Timing(r.RangeMetrics[fromPos].MetricsCountName, metricsCount, 1.0)
 			}
 		}
 	case 400:
@@ -384,11 +384,11 @@ func SendFindMetrics(r *FindMetrics, statusCode int, durationMs, untilFromS int6
 	case 404:
 		if extended {
 			r.Requests404.Add(1)
-			Gstatsd.Timing(r.MetricsCountName, metricsCount, 1.0)
+			_ = Gstatsd.Timing(r.MetricsCountName, metricsCount, 1.0)
 
 			if fromPos >= 0 {
 				r.RangeMetrics[fromPos].Requests404.Add(1)
-				Gstatsd.Timing(r.RangeMetrics[fromPos].MetricsCountName, metricsCount, 1.0)
+				_ = Gstatsd.Timing(r.RangeMetrics[fromPos].MetricsCountName, metricsCount, 1.0)
 			}
 		}
 	case 500:
@@ -482,15 +482,15 @@ func SendRenderMetrics(r *RenderMetrics, statusCode int, start, fetch, end time.
 	case 200:
 		if extended {
 			r.Requests200.Add(1)
-			Gstatsd.Timing(r.MetricsCountName, metricsCount, 1.0)
-			Gstatsd.Timing(r.PointsCountName, points, 1.0)
+			_ = Gstatsd.Timing(r.MetricsCountName, metricsCount, 1.0)
+			_ = Gstatsd.Timing(r.PointsCountName, points, 1.0)
 
 			if fromPos >= 0 {
 				r.RangeMetrics[fromPos].Requests200.Add(1)
-				Gstatsd.Timing(r.RangeMetrics[fromPos].MetricsCountName, metricsCount, 1.0)
+				_ = Gstatsd.Timing(r.RangeMetrics[fromPos].MetricsCountName, metricsCount, 1.0)
 
 				if durFetchMs > 0 {
-					Gstatsd.Timing(r.RangeMetrics[fromPos].PointsCountName, points, 1.0)
+					_ = Gstatsd.Timing(r.RangeMetrics[fromPos].PointsCountName, points, 1.0)
 				}
 
 				r.RangeMetrics[fromPos].FinderH.Add(durFinderMs)
@@ -521,15 +521,15 @@ func SendRenderMetrics(r *RenderMetrics, statusCode int, start, fetch, end time.
 	case 404:
 		if extended {
 			r.Requests404.Add(1)
-			Gstatsd.Timing(r.MetricsCountName, metricsCount, 1.0)
+			_ = Gstatsd.Timing(r.MetricsCountName, metricsCount, 1.0)
 
 			if fromPos >= 0 {
 				r.RangeMetrics[fromPos].Requests404.Add(1)
-				Gstatsd.Timing(r.RangeMetrics[fromPos].MetricsCountName, metricsCount, 1.0)
-				Gstatsd.Timing(r.RangeMetrics[fromPos].PointsCountName, points, 1.0)
+				_ = Gstatsd.Timing(r.RangeMetrics[fromPos].MetricsCountName, metricsCount, 1.0)
+				_ = Gstatsd.Timing(r.RangeMetrics[fromPos].PointsCountName, points, 1.0)
 
 				if durFetchMs > 0 {
-					Gstatsd.Timing(r.RangeMetrics[fromPos].PointsCountName, points, 1.0)
+					_ = Gstatsd.Timing(r.RangeMetrics[fromPos].PointsCountName, points, 1.0)
 				}
 
 				r.RangeMetrics[fromPos].FinderH.Add(durFinderMs)

@@ -57,10 +57,14 @@ func (e *ErrWithDescr) PrependDescription(test string) {
 	e.data = test + e.data
 }
 
-var ErrInvalidTimeRange = errors.New("Invalid or empty time range")
-var ErrUvarintRead = errors.New("ReadUvarint: Malformed array")
-var ErrUvarintOverflow = errors.New("ReadUvarint: varint overflows a 64-bit integer")
-var ErrClickHouseResponse = errors.New("Malformed response from clickhouse")
+//nolint:staticcheck // ST1005: text is matched by prefix in extractClickhouseError and returned in HTTP error bodies
+var (
+	ErrInvalidTimeRange = errors.New("Invalid or empty time range")
+	//nolint:staticcheck // ST1005: text is matched by prefix in ClickHouse client errors and returned in HTTP error bodies
+	ErrClickHouseResponse = errors.New("Malformed response from clickhouse")
+	ErrUvarintRead        = errors.New("ReadUvarint: Malformed array")
+	ErrUvarintOverflow    = errors.New("ReadUvarint: varint overflows a 64-bit integer")
+)
 
 func extractClickhouseError(e string) (int, string) {
 	if strings.HasPrefix(e, "clickhouse response status 500: Code:") || strings.HasPrefix(e, "Malformed response from clickhouse") {
@@ -94,7 +98,7 @@ func extractClickhouseError(e string) (int, string) {
 }
 
 func HandleError(w http.ResponseWriter, err error) (status int, queueFail bool) {
-	status = http.StatusOK
+	// every branch below sets status before returning
 	errStr := err.Error()
 
 	if err == ErrInvalidTimeRange {

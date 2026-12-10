@@ -1,7 +1,6 @@
 package dry
 
 import (
-	"reflect"
 	"unsafe"
 )
 
@@ -12,5 +11,5 @@ func UnsafeString(b []byte) string {
 
 // UnsafeStringBytes returns the string bytes
 func UnsafeStringBytes(s *string) []byte {
-	return *(*[]byte)(unsafe.Pointer((*reflect.SliceHeader)(unsafe.Pointer(s))))
+	return unsafe.Slice(unsafe.StringData(*s), len(*s))
 }

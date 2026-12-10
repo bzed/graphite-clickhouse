@@ -294,7 +294,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		metrics.SendRenderMetrics(metrics.RenderRequestMetric, status, start, fetchStart, end, maxDuration, h.config.Metrics.ExtendedStat, int64(metricsLen), pointsCount)
 	}()
 
-	r.ParseMultipartForm(1024 * 1024)
+	_ = r.ParseMultipartForm(1024 * 1024)
 
 	formatter, err := reply.GetFormatter(r)
 	if err != nil {

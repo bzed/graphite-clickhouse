@@ -84,8 +84,9 @@ func Register(cfg *config.Common, logger *zap.Logger) {
 		)
 
 		w = load_avg.Weight(cfg.BaseWeight, cfg.DegragedMultiply, cfg.DegragedLoad, load)
-		sd.Update(listenIP, cfg.Listen, cfg.SDDc, w)
-		sd.Clear(listenIP, cfg.Listen)
+		// best-effort: the loop below retries every `delay`
+		_ = sd.Update(listenIP, cfg.Listen, cfg.SDDc, w)
+		_ = sd.Clear(listenIP, cfg.Listen)
 	}
 LOOP:
 	for {
@@ -101,10 +102,12 @@ LOOP:
 				listenIP = utils.GetLocalIP()
 			}
 
-			sd.Update(listenIP, cfg.Listen, cfg.SDDc, w)
+			// best-effort: the loop retries every `delay`
+			_ = sd.Update(listenIP, cfg.Listen, cfg.SDDc, w)
 
 			if prevIP != listenIP {
-				sd.Delete(prevIP, cfg.Listen, cfg.SDDc)
+				// best-effort: the loop deletes stale records again
+				_ = sd.Delete(prevIP, cfg.Listen, cfg.SDDc)
 				prevIP = listenIP
 			}
 		}

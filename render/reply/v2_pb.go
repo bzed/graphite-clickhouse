@@ -49,7 +49,7 @@ func (v *V2PB) replyDebug(w http.ResponseWriter, r *http.Request, multiData data
 		http.Error(w, fmt.Sprintf("failed to marshal v2pb.MultiFetchResponse: %v", err), http.StatusInternalServerError)
 	}
 
-	w.Write(response)
+	_, _ = w.Write(response)
 }
 
 func (v *V2PB) writeBody(writer *bufio.Writer, target, name, function string, from, until, step uint32, points []point.Point) {
@@ -110,6 +110,6 @@ func (v *V2PB) writeBody(writer *bufio.Writer, target, name, function string, fr
 	VarintWrite(writer, (1<<3)+repeated)
 	VarintWrite(writer, uint64(v.b1.Len())+uint64(v.b2.Len()))
 
-	writer.Write(v.b1.Bytes())
-	writer.Write(v.b2.Bytes())
+	_, _ = writer.Write(v.b1.Bytes())
+	_, _ = writer.Write(v.b2.Bytes())
 }

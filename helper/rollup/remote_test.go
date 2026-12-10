@@ -1,22 +1,11 @@
 package rollup
 
 import (
-	"encoding/json"
 	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
-
-func assertJsonEqual(t *testing.T, expected string, actual string) {
-	var e, a interface{}
-
-	assert := assert.New(t)
-	assert.NoError(json.Unmarshal([]byte(expected), &e))
-	assert.NoError(json.Unmarshal([]byte(actual), &a))
-
-	assert.Equal(e, a)
-}
 
 func TestParseJson(t *testing.T) {
 	response := `{

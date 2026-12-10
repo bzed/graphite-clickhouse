@@ -42,7 +42,7 @@ func (h *TestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if resp.Code == 0 || resp.Code == http.StatusOK {
-			w.Write(resp.Body)
+			_, _ = w.Write(resp.Body)
 		} else {
 			http.Error(w, string(resp.Body), http.StatusInternalServerError)
 		}

@@ -17,6 +17,7 @@ import (
 	"github.com/lomik/graphite-clickhouse/pkg/reverse"
 )
 
+//nolint:staticcheck // ST1005: text may be matched/prefixed elsewhere and is returned in HTTP error bodies
 var errClickHouseResponse = errors.New("Malformed response from clickhouse")
 
 // ReadUvarint reads unsigned int with variable length
