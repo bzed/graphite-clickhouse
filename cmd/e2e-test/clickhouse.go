@@ -77,6 +77,12 @@ func (c *Clickhouse) Start() (string, error) {
 		"--name", c.container,
 		"--label", "graphite-ch-e2e=1",
 		"--ulimit", "nofile=262144:262144",
+		// New clickhouse-server images restrict the passwordless "default"
+		// user to localhost via users.d/default-user.xml written by the
+		// entrypoint. The e2e tests connect from the carbon-clickhouse
+		// container, so keep the fixtures' users.xml as the only source of
+		// user definitions.
+		"-e", "CLICKHOUSE_SKIP_USER_SETUP=1",
 		"-p", port + ":8123",
 		// "-e", "TZ=" + tz, // workaround for TZ=":/etc/localtime"
 		"-v", c.Dir + "/config.xml:/etc/clickhouse-server/config.xml",

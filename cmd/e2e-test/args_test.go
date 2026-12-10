@@ -72,8 +72,19 @@ func TestCarbonRunArgsPodman(t *testing.T) {
 		t.Errorf("podman run args must contain --userns=keep-id, got %v", args)
 	}
 
-	if hasElement(args, "--user") {
-		t.Errorf("podman run args must not contain --user, got %v", args)
+	if !hasPair(args, "--user", "1000:1000") {
+		t.Errorf("podman run args must contain --user 1000:1000, got %v", args)
+	}
+}
+
+func TestCarbonRunArgsEmptyTZ(t *testing.T) {
+	t.Setenv("CCH_IMAGE", "")
+
+	c := &CarbonClickhouse{}
+	args := c.runArgs("docker", 1000, 1000, "", true)
+
+	if anyContains(args, "TZ=") {
+		t.Errorf("empty TZ must not be passed (it means UTC in the container), got %v", args)
 	}
 }
 

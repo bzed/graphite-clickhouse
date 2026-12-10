@@ -49,6 +49,11 @@ func compareFindMatch(errors *[]string, name, url string, actual, expected []cli
 		cacheTTLStr = strconv.Itoa(cacheTTL)
 	}
 
+	// GROUP BY output order is unspecified (and differs on current ClickHouse)
+	sort.Slice(actual, func(i, j int) bool {
+		return actual[i].Path < actual[j].Path
+	})
+
 	id := requestId(header)
 
 	if header != nil {

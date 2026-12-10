@@ -135,8 +135,11 @@ func (c *CarbonClickhouse) runArgs(docker string, uid, gid int, tz string, haveT
 	}
 
 	if filepath.Base(docker) == "podman" {
-		// rootless podman maps the container user to the invoking user
-		cchStart = append(cchStart, "--userns=keep-id")
+		// rootless podman with --userns=keep-id maps the invoking user's uid/gid
+		// into the container 1:1. Run as that user: the image's built-in user
+		// ("carbon", uid 100) is not mapped and cannot write the host-owned
+		// mounted store dir (logs, data).
+		cchStart = append(cchStart, "--userns=keep-id", "--user", fmt.Sprintf("%d:%d", uid, gid))
 	} else {
 		cchStart = append(cchStart, "--user", fmt.Sprintf("%d:%d", uid, gid))
 	}
@@ -148,10 +151,15 @@ func (c *CarbonClickhouse) runArgs(docker string, uid, gid int, tz string, haveT
 	cchStart = append(cchStart,
 		// TZ, need to be same as graphite-clickhouse for prevent bugs, ike issue #184
 		"-v", "/etc/localtime:/etc/localtime:ro",
-		"-e", "TZ="+tz,
 		"--network", DockerNetwork,
-		c.imageRef(),
 	)
+
+	// an empty TZ means UTC in the container, not the host zone from /etc/localtime
+	if tz != "" {
+		cchStart = append(cchStart, "-e", "TZ="+tz)
+	}
+
+	cchStart = append(cchStart, c.imageRef())
 
 	return cchStart
 }

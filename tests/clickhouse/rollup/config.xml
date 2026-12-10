@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<yandex>
+<clickhouse>
     <logger>
         <level>debug</level>
        <log>/var/log/clickhouse-server/clickhouse-server.log</log>
@@ -40,6 +40,19 @@
     <!-- Path to configuration file with users, access rights, profiles of settings, quotas. -->
     <users_config>users.xml</users_config>
 
+    <user_files_path>/var/lib/clickhouse/user_files/</user_files_path>
+
+    <user_directories>
+        <users_xml>
+            <path>users.xml</path>
+        </users_xml>
+        <local_directory>
+            <path>/var/lib/clickhouse/access/</path>
+        </local_directory>
+    </user_directories>
+
+    <format_schema_path>/var/lib/clickhouse/format_schemas/</format_schema_path>
+
     <!-- Default profile of settings.. -->
     <default_profile>default</default_profile>
 
@@ -69,4 +82,4 @@
     </part_log>
     <!-- -->
 
-</yandex>
+</clickhouse>
