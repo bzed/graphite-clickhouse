@@ -938,7 +938,7 @@ func CreateCache(cacheName string, cacheConfig *CacheConfig) (cache.BytesCache, 
 	switch cacheConfig.Type {
 	case "memcache":
 		if len(cacheConfig.MemcachedServers) == 0 {
-			return nil, fmt.Errorf(cacheName + ": memcache cache requested but no memcache servers provided")
+			return nil, errors.New(cacheName + ": memcache cache requested but no memcache servers provided")
 		}
 
 		return cache.NewMemcached("gch-"+cacheName, cacheConfig.MemcachedServers...), nil
