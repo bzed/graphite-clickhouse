@@ -19,7 +19,7 @@
 - Labels: path `name?k1=v1&k2=v2` → `__name__=name`, `k1=v1`, `k2=v2`, sorted by name; a path that fails to parse → only `__name__=<path>`.
 - Samples: ascending timestamp (ms = seconds × 1000), NaN values skipped, series with no samples omitted.
 - Concurrency: `remote-read-concurrency-limit` (default 10) concurrent requests; `0` = unlimited; when full, wait until the request context is done → 503.
-- Limiter: reuse `data.GetQueryLimiterFrom("", cfg, from, until)`; limiter timeout → 503; errors of type `*errs.ErrorWithCode` (`pkg/errs`, used by the finder, e.g. `ErrCostlySeriesByTag` → 403) → their code; other ClickHouse errors → 500 with the error text.
+- Limiter: reuse `data.GetQueryLimiterFrom("", cfg, from, until)`; limiter timeout → 503; errors of type `*errs.ErrorWithCode` (`helper/errs`, used by the finder, e.g. `ErrCostlySeriesByTag` → 403) → their code; other ClickHouse errors → 500 with the error text.
 - Server: `ReadHeaderTimeout: 10 * time.Second`, `IdleTimeout: 2 * time.Minute`.
 - Config: `external-url`, `page-title`, `lookback-delta` stay decodable (so `-exact-config` keeps loading old files) but are deprecated via `checkDeprecations` with message `"<key> in [prometheus] is ignored: the embedded Prometheus UI/API was removed, only remote_read is served"`.
 - After Task 2: `go list -deps . | grep github.com/prometheus/prometheus/` prints only `prompb` and `model/...` packages; `go.mod` has no `lomik/prometheus-ui-static`, no `k8s.io/klog` replaces, no `linodego` exclude.
