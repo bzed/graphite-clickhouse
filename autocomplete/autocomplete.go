@@ -295,8 +295,9 @@ func (h *Handler) ServeTags(w http.ResponseWriter, r *http.Request) {
 				zap.Stack("stack"),
 			)
 
-			answer := fmt.Sprintf("%v\nStack trace: %v", rec, zap.Stack("").String)
-			http.Error(w, answer, status)
+			// the panic value and the stack stay in the log above; the
+			// client only gets a generic message
+			http.Error(w, "internal error", status)
 		}
 
 		d := time.Since(start)
@@ -600,8 +601,9 @@ func (h *Handler) ServeValues(w http.ResponseWriter, r *http.Request) {
 				zap.Stack("stack"),
 			)
 
-			answer := fmt.Sprintf("%v\nStack trace: %v", rec, zap.Stack("").String)
-			http.Error(w, answer, status)
+			// the panic value and the stack stay in the log above; the
+			// client only gets a generic message
+			http.Error(w, "internal error", status)
 		}
 
 		d := time.Since(start)

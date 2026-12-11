@@ -60,6 +60,37 @@ func newTestHandler(t *testing.T, maxTargetsPerRequest int) (*Handler, *atomic.I
 	return NewHandler(cfg), &chRequests
 }
 
+// TestRenderPanicAnswerIsGeneric proves the panic recovery answers a generic
+// 500: the panic value and the stack trace must stay in the server-side log
+// and never reach the client. The panic is injected through a config that
+// sends the handler's main goroutine into GetQueryLimiter with an empty
+// QueryParams slice (an index-out-of-range there stands in for any future
+// main-goroutine panic).
+func TestRenderPanicAnswerIsGeneric(t *testing.T) {
+	h, _ := newTestHandler(t, 3)
+	h.config.ClickHouse.QueryParams = nil
+
+	form := url.Values{}
+	form.Set("from", "1000")
+	form.Set("until", "2000")
+	form.Set("format", "pickle")
+	form.Add("target", "a.b")
+
+	r := httptest.NewRequest(http.MethodPost, "/render/", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+
+	h.ServeHTTP(w, r)
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+
+	body := w.Body.String()
+	assert.Contains(t, body, "internal error")
+	assert.NotContains(t, body, "Stack trace")
+	assert.NotContains(t, body, "goroutine")
+	assert.NotContains(t, body, "index out of range")
+}
+
 func TestRenderRejectsTooManyTargets(t *testing.T) {
 	h, chRequests := newTestHandler(t, 3)
 
