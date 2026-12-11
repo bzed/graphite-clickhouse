@@ -158,6 +158,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CGO_ENABLED: 0
+      PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -178,10 +179,8 @@ jobs:
           cat sha256sum
 
       - name: Push packages to the autobuilds repo
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && env.PACKAGECLOUD_TOKEN != ''
         run: make DEVEL=1 packagecloud-autobuilds
-        env:
-          PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}
 
       - uses: actions/upload-artifact@v7
         with:

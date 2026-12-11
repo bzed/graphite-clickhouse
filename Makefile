@@ -82,31 +82,43 @@ nfpm-rpm: gox-build
 nfpm-build-%: nfpm.yaml
 	NAME=$(NAME) DESCRIPTION=$(DESCRIPTION) ARCH=$(ARCH) VERSION_STRING=$(VERSION) nfpm package --packager $*
 
-.ONESHELL:
-RPM_VERSION:=$(subst -,_,$(VERSION))
-packagecloud-push-rpm: $(wildcard $(NAME)-$(RPM_VERSION)-1.*.rpm)
-	for pkg in $^; do
-		package_cloud push $(REPO)/el/8 $${pkg} || true
-		package_cloud push $(REPO)/el/9 $${pkg} || true
-		package_cloud push $(REPO)/el/10 $${pkg} || true
+# packagecloud push targets fail closed: a missing token, missing packages or
+# a failing `package_cloud push` must fail the build, never silently skip.
+RPM_VERSION := $(subst -,_,$(VERSION))
+RPM_PACKAGES := $(wildcard $(NAME)-$(RPM_VERSION)-1.*.rpm)
+DEB_PACKAGES := $(wildcard $(NAME)_$(VERSION)_*.deb)
+
+# stop on the first failing command; push failures must abort the recipe
+.SHELLFLAGS := -ec
+
+.PHONY: packagecloud-push-rpm
+packagecloud-push-rpm:
+	@test -n "$(RPM_PACKAGES)" || { echo "packagecloud-push-rpm: no packages matching $(NAME)-$(RPM_VERSION)-1.*.rpm - build them with 'make nfpm-rpm' first" >&2; exit 1; }
+	for pkg in $(RPM_PACKAGES); do \
+		package_cloud push $(REPO)/el/8 $${pkg} || exit 1; \
+		package_cloud push $(REPO)/el/9 $${pkg} || exit 1; \
+		package_cloud push $(REPO)/el/10 $${pkg} || exit 1; \
 	done
 
-.ONESHELL:
-packagecloud-push-deb: $(wildcard $(NAME)_$(VERSION)_*.deb)
-	for pkg in $^; do
-		package_cloud push $(REPO)/ubuntu/jammy    $${pkg} || true
-		package_cloud push $(REPO)/ubuntu/noble    $${pkg} || true
-		package_cloud push $(REPO)/debian/bookworm $${pkg} || true
-		package_cloud push $(REPO)/debian/trixie   $${pkg} || true
+.PHONY: packagecloud-push-deb
+packagecloud-push-deb:
+	@test -n "$(DEB_PACKAGES)" || { echo "packagecloud-push-deb: no packages matching $(NAME)_$(VERSION)_*.deb - build them with 'make nfpm-deb' first" >&2; exit 1; }
+	for pkg in $(DEB_PACKAGES); do \
+		package_cloud push $(REPO)/ubuntu/jammy    $${pkg} || exit 1; \
+		package_cloud push $(REPO)/ubuntu/noble    $${pkg} || exit 1; \
+		package_cloud push $(REPO)/debian/bookworm $${pkg} || exit 1; \
+		package_cloud push $(REPO)/debian/trixie   $${pkg} || exit 1; \
 	done
 
-# push only when PACKAGECLOUD_TOKEN is set (CI or a local run with a token)
+# push only when PACKAGECLOUD_TOKEN is set (CI or a local run with a token);
+# without a token the push cannot happen at all, and that is an error
 packagecloud-push:
-ifeq ($(strip $(PACKAGECLOUD_TOKEN)),)
-	@echo "PACKAGECLOUD_TOKEN is not set - skipping the packagecloud push"
-else
+ifneq ($(strip $(PACKAGECLOUD_TOKEN)),)
 	$(MAKE) packagecloud-push-rpm
 	$(MAKE) packagecloud-push-deb
+else
+	@echo "PACKAGECLOUD_TOKEN is not set - refusing to push to packagecloud" >&2
+	@exit 1
 endif
 
 packagecloud-autobuilds:

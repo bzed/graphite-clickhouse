@@ -648,6 +648,15 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 		return nil, nil, err
 	}
 
+	// prepare the log files: create their directories (like the packaged
+	// install does via nfpm) and fail early - loudly - if a log file cannot
+	// be written, so that -check-config catches it before startup
+	for i := range cfg.Logging {
+		if err = zapwriter.PrepareFileForUser(cfg.Logging[i].File, nil); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	// Check if debug directory exists or could be created
 	if cfg.Debug.Directory != "" {
 		info, err := os.Stat(cfg.Debug.Directory)
