@@ -64,7 +64,7 @@ func queryCarbonlink(parentCtx context.Context, carbonlink *carbonlinkClient, me
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				logger.Error("carbonlink panic", zap.Any("panic", r))
+				logger.Error("carbonlink panic", zap.Any("panic", r), zap.Stack("stack"))
 				select {
 				case carbonlinkResponseChan <- point.NewPoints():
 				default:
