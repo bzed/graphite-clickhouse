@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>graphite-clickhouse</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #1d2127; --mut: #5b6573; --code: #f1f3f5; --link: #0b5cad; --bd: #d5d9de; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171b; --fg: #e4e7eb; --mut: #98a2b0; --code: #1f242b; --link: #7ab7ff; --bd: #343b44; }
+  }
+  body { margin: 0 auto; max-width: 46rem; padding: 1.5rem 1rem 3rem; background: var(--bg); color: var(--fg);
+         font: 1rem/1.55 system-ui, sans-serif; }
+  h1 { margin: 0 0 .25rem; }
+  h2 { margin-top: 2rem; padding-top: .5rem; border-top: 1px solid var(--bd); font-size: 1.25rem; }
+  a { color: var(--link); }
+  p.lead { color: var(--mut); margin-top: 0; }
+  pre, code { background: var(--code); border-radius: 4px; font: .9rem ui-monospace, monospace; }
+  code { padding: .1rem .3rem; overflow-wrap: anywhere; }
+  pre { padding: .75rem; overflow-x: auto; }
+  pre code { padding: 0; overflow-wrap: normal; }
+</style>
+</head>
+<body>
+<h1>graphite-clickhouse</h1>
+<p class="lead">Graphite cluster backend with ClickHouse support.</p>
+
+<h2>Install from the apt repository</h2>
+<p>For Debian (bookworm, trixie) and Ubuntu (jammy, noble) on amd64 and arm64. The packages are
+static binaries, so the suites do not depend on the distribution release.</p>
+<p>1. Fetch the signing key:</p>
+<pre><code>sudo curl -fsSLo /usr/share/keyrings/graphite-clickhouse-archive-keyring.asc \
+  https://bzed.github.io/graphite-clickhouse/apt/graphite-clickhouse-archive-keyring.asc</code></pre>
+<p>2. Add the repository:</p>
+<pre><code>sudo tee /etc/apt/sources.list.d/graphite-clickhouse.sources &gt;/dev/null &lt;&lt;'EOF'
+Types: deb
+URIs: https://bzed.github.io/graphite-clickhouse/apt
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/graphite-clickhouse-archive-keyring.asc
+EOF</code></pre>
+<p>3. Install:</p>
+<pre><code>sudo apt-get update
+sudo apt-get install graphite-clickhouse</code></pre>
+<p><code>stable</code> carries the releases. For builds of the latest <code>master</code> use
+<code>Suites: snapshot</code> instead; snapshot versions (<code>0.14.0+git49.fc94696d</code>)
+sort above the last release. The stable suite stays empty until the first release of this fork.</p>
+<p>The key is also available in binary form (use it with <code>Signed-By</code> if you prefer):
+<a href="apt/graphite-clickhouse-archive-keyring.gpg">graphite-clickhouse-archive-keyring.gpg</a>.</p>
+<p>Key fingerprint:<br><code>10EE 2A9B 108F 420F B426 8B1E C496 E404 9AA6 47F4</code></p>
+
+<h2>Run it</h2>
+<p>The configuration is <code>/etc/graphite-clickhouse/graphite-clickhouse.conf</code>.</p>
+<pre><code>sudo systemctl enable --now graphite-clickhouse</code></pre>
+
+<h2>Other ways</h2>
+<ul>
+<li>Docker image: <code>ghcr.io/bzed/graphite-clickhouse</code></li>
+<li>RPMs and debs for every release are attached to the
+<a href="https://github.com/bzed/graphite-clickhouse/releases">GitHub releases</a>; there is no yum repository.</li>
+</ul>
+
+<h2>Documentation</h2>
+<ul>
+<li><a href="https://github.com/bzed/graphite-clickhouse#readme">README</a></li>
+<li><a href="https://github.com/bzed/graphite-clickhouse/blob/master/doc/config.md">Configuration (doc/config.md)</a></li>
+</ul>
+</body>
+</html>

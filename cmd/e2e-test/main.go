@@ -115,6 +115,10 @@ func filterVersions(all map[string]bool, want []string) (map[string]bool, error)
 	return filtered, nil
 }
 
+// keepLogs keeps the per-test temp dirs and server logs instead of removing
+// them, so that CI can upload them when a run fails.
+var keepLogs bool
+
 func main() {
 	_, filename, _, _ := runtime.Caller(0)
 	rootDir := path.Dir(path.Dir(path.Dir(filename))) // carbon-clickhouse repositiry root dir
@@ -126,6 +130,7 @@ func main() {
 	cleanup := flag.Bool("cleanup", false, "delete containers if exists before start")
 	rmi := flag.Bool("rmi", false, "delete images after test end (for low space usage))")
 	clickhouseFlag := flag.String("clickhouse", "", "comma separated list of clickhouse versions to run (default: all)")
+	flag.BoolVar(&keepLogs, "keep-logs", false, "keep the temporary dirs (logs, data) of graphite-clickhouse, carbon-clickhouse and prometheus, and copy the clickhouse-server logs to $TMPDIR, for CI artifacts")
 	flag.Parse()
 
 	logger, err := zap.NewProduction()
@@ -233,6 +238,8 @@ func main() {
 				zap.Error(err),
 				zap.Any("decode", cfg),
 			)
+			// a test that cannot be loaded must not silently drop out of the run
+			os.Exit(1)
 		}
 	}
 
@@ -362,6 +369,14 @@ func main() {
 		if *abortOnError && failed > 0 {
 			break
 		}
+	}
+
+	if failed == 0 && total == 0 {
+		logger.Error("no tests were run",
+			zap.String("clickhouse", *clickhouseFlag),
+			zap.Int("configs", len(allConfigs)),
+		)
+		os.Exit(1)
 	}
 
 	if failed > 0 {

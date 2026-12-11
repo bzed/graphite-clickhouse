@@ -21,8 +21,11 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
@@ -41,12 +44,15 @@ jobs:
   test:
     name: Test (Go ${{ matrix.go }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         go: [ oldstable, stable ]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
@@ -84,6 +90,7 @@ jobs:
     # offsets, DST and historic transitions that skip or repeat midnight.
     name: Test (TZ=${{ matrix.tz }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +103,8 @@ jobs:
           - Asia/Kathmandu
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
@@ -109,6 +118,7 @@ jobs:
   integration:
     name: Integration (ClickHouse ${{ matrix.clickhouse }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -117,6 +127,8 @@ jobs:
 
     - name: Check out code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Set up Go
       uses: actions/setup-go@v7
@@ -130,7 +142,7 @@ jobs:
       run: make && make e2e-test
 
     - name: Run e2e tests
-      run: ./e2e-test -config tests -clickhouse ${{ matrix.clickhouse }} -abort -rmi
+      run: ./e2e-test -config tests -clickhouse ${{ matrix.clickhouse }} -abort -rmi -keep-logs
 
     - name: Upload e2e logs
       if: failure()
@@ -145,8 +157,11 @@ jobs:
   govulncheck:
     name: govulncheck
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: golang/govulncheck-action@v1
         with:
@@ -156,14 +171,14 @@ jobs:
   packages:
     name: Build packages
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       CGO_ENABLED: 0
-      # non-secret gate: the token value itself is exposed to the push step only
-      PACKAGECLOUD_TOKEN_SET: ${{ secrets.PACKAGECLOUD_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # DEVEL=1 versions come from git describe
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
@@ -179,12 +194,6 @@ jobs:
           ls -l ./*.deb ./*.rpm
           cat sha256sum
 
-      - name: Push packages to the autobuilds repo
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && env.PACKAGECLOUD_TOKEN_SET == 'true'
-        run: make DEVEL=1 packagecloud-autobuilds
-        env:
-          PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}
-
       - uses: actions/upload-artifact@v7
         with:
           name: packages
@@ -199,6 +208,7 @@ jobs:
     name: Install on ${{ matrix.image }} (${{ matrix.arch }})
     needs: packages
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

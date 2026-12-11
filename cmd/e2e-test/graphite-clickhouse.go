@@ -167,7 +167,10 @@ func (c *GraphiteClickhouse) Stop(cleanup bool) error {
 
 func (c *GraphiteClickhouse) Cleanup() {
 	if len(c.storeDir) > 0 {
-		os.RemoveAll(c.storeDir)
+		if !keepLogs {
+			os.RemoveAll(c.storeDir)
+		}
+
 		c.storeDir = ""
 		c.cmd = nil
 	}

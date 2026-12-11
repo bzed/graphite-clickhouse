@@ -704,6 +704,9 @@ func clickhouseStop(clickhouse *Clickhouse, logger *zap.Logger) (result bool) {
 		clickhouse.CopyLog(os.TempDir(), 10)
 
 		result = false
+	} else if keepLogs {
+		clickhouse.CopyLog(os.TempDir(), 0)
+		clickhouse.CopyErrLog(os.TempDir(), 0)
 	}
 
 	out, err := clickhouse.Stop(true)

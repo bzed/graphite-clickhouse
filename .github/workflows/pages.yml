@@ -1,0 +1,185 @@
+# Build the signed apt repository and the install page, and publish both on
+# GitHub Pages (the page at /, the repository at /apt/).
+#
+# Triggers: push to master (apt suite "snapshot" gets a fresh build of that
+# commit) and a call from release.yml (suite "stable" gets the release's
+# packages). The suite this run does not build is carried over: "stable" from
+# the latest GitHub release, "snapshot" from the published site. Either may be
+# missing (no release yet, first deploy); that is not an error.
+#
+# Needs, once: Settings > Pages > Source: "GitHub Actions"; the repository
+# secret APT_GPG_PRIVATE_KEY (the private key matching
+# apt/graphite-clickhouse-archive-keyring.asc); a deployment rule on the
+# github-pages environment that allows master and v* tags.
+#
+# Site URL: https://bzed.github.io/graphite-clickhouse/
+
+name: pages
+
+on:
+  push:
+    branches: [ master ]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: "Rebuild suite stable from the release that triggered the caller"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  NFPM_VERSION: v2.49.1
+  SITE_URL: https://bzed.github.io/graphite-clickhouse
+
+jobs:
+  deb:
+    name: Build snapshot packages
+    # A release run takes the packages from the release itself.
+    if: ${{ !inputs.release }}
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: 0
+    steps:
+      # Always master, never the commit that called this workflow.
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0 # the version comes from git describe
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Install nfpm
+        run: go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}"
+
+      - name: Build the debs (amd64, arm64)
+        run: |
+          set -eu
+          # v0.14.0-49-gfc94696d -> 0.14.0+git49.fc94696d. The DEVEL=1 form
+          # (0.14.0~49-gfc94696d) sorts below the release 0.14.0; this one
+          # sorts above it, so apt prefers the snapshot to the last release.
+          desc=$(git describe --tags --long --match 'v[0-9]*.[0-9]*.[0-9]*')
+          version=$(printf '%s\n' "$desc" | sed -E 's/^v//; s/-([0-9]+)-g([0-9a-f]+)$/+git\1.\2/')
+          printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\+git[0-9]+\.[0-9a-f]+$' ||
+            { echo "unexpected snapshot version '$version' from '$desc'" >&2; exit 1; }
+          echo "snapshot version $version"
+          make nfpm-deb VERSION="$version"
+          ls -l ./*.deb
+          for f in ./*.deb; do dpkg-deb -f "$f" Version Architecture; done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb-snapshot
+          path: "*.deb"
+          if-no-files-found: error
+
+  apt:
+    name: Build the signed apt repository
+    needs: deb
+    # deb is skipped in a release run
+    if: ${{ !cancelled() && (needs.deb.result == 'success' || needs.deb.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    container: docker.io/library/debian:trixie
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE: ${{ inputs.release }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl gh reprepro gnupg
+
+      # The signing key is imported below; the scripts it runs must come from
+      # master, never from whatever commit a v* tag points at.
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.release }}
+        with:
+          name: deb-snapshot
+          path: snapshot
+
+      - name: Collect the packages of both suites
+        run: |
+          set -eu
+          if [ "$RELEASE" = true ]; then
+            [ -n "$RELEASE_TAG" ] || { echo "release run without a release tag" >&2; exit 1; }
+            sh scripts/fetch-release-debs.sh stable "$RELEASE_TAG"
+            sh scripts/fetch-published-debs.sh "$SITE_URL/apt" snapshot snapshot
+          else
+            sh scripts/fetch-release-debs.sh stable
+          fi
+          mkdir -p stable snapshot
+          ls -l stable snapshot
+
+      - name: Build and sign the repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          set -eu
+          [ -n "$APT_GPG_PRIVATE_KEY" ] || { echo "secret APT_GPG_PRIVATE_KEY is not set" >&2; exit 1; }
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --quiet --import
+          sh scripts/build-apt-repo.sh apt-repo stable=stable snapshot=snapshot
+          # the key the repository is signed with must be the published one
+          gpg --armor --export | diff - apt/graphite-clickhouse-archive-keyring.asc
+          rm -rf "$GNUPGHOME"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apt-repo
+          path: apt-repo
+
+  site:
+    name: Collect the install page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: [ site, apt ]
+    if: ${{ !cancelled() && needs.site.result == 'success' && needs.apt.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+          path: public
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: apt-repo
+          path: public/apt
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

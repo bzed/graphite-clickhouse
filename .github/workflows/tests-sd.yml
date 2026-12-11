@@ -20,10 +20,13 @@ jobs:
       CGO_ENABLED: 0
     name: Test register in SD
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
 
     - name: Check out code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Set up Go
       uses: actions/setup-go@v7
@@ -32,9 +35,20 @@ jobs:
 
     - name: Start consul
       run:   |
-        ./tests/consul.sh 1.15.2 > /tmp/consul.log &
-        sleep 30
+        ./tests/consul.sh 1.15.2 > /tmp/consul.log 2>&1 &
+        # wait until the agent has elected itself leader instead of a fixed sleep
+        for _ in $(seq 120); do
+          leader=$(curl -fsS http://127.0.0.1:8500/v1/status/leader 2>/dev/null || true)
+          if [ -n "${leader//\"/}" ]; then
+            echo "consul is up, leader ${leader}"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo '::error::consul did not become ready'
+        cat /tmp/consul.log
+        exit 1
       shell: bash
 
     - name: Test
-      run: go test ./sd/nginx -tags=test_sd -v
+      run: go test -count=1 ./sd/nginx -tags=test_sd -v
