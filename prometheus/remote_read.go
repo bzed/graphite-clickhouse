@@ -27,6 +27,11 @@ const (
 	// checked with snappy.DecodedLen before decoding
 	maxReadRequestDecodedSize = 32 << 20
 
+	// maxReadRequestQueries bounds how many stored queries one request may
+	// execute; the byte caps above do not count messages, and a single small
+	// upload must not turn into an unbounded number of ClickHouse queries
+	maxReadRequestQueries = 100
+
 	// defaultReadStepMs is the query step used when Hints are absent
 	defaultReadStepMs = 60000
 )
@@ -66,6 +71,13 @@ func NewReadHandler(cfg *config.Config) *ReadHandler {
 	return h
 }
 
+// readRequestTimeout is the deadline for a single remote_read request, across
+// all of its queries. It is an indirection so unit tests can shorten it: the
+// production budget is always at least 30s (see config.Config.RequestTimeout).
+var readRequestTimeout = func(c *config.Config) time.Duration {
+	return c.RequestTimeout()
+}
+
 // ServeHTTP implements http.Handler.
 func (h *ReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -96,24 +108,45 @@ func (h *ReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// when the limit is full, wait until the request context is done
-	if h.sem != nil {
-		select {
-		case h.sem <- struct{}{}:
-			defer func() { <-h.sem }()
-		case <-r.Context().Done():
-			status = http.StatusServiceUnavailable
-			http.Error(w, errConcurrencyFull.Error(), status)
-			return
-		}
+	// a single upload must not turn into an unbounded number of ClickHouse
+	// queries: the byte caps do not count messages
+	if len(req.Queries) > maxReadRequestQueries {
+		status = http.StatusBadRequest
+		err = fmt.Errorf("%w: too many queries", errBadRequest)
+		http.Error(w, err.Error(), status)
+		return
 	}
+
+	// bound the whole request, so nothing upstream of the client disconnect
+	// (a stalled query, a long query list) holds its concurrency slot or
+	// ClickHouse capacity for longer than the server write timeout
+	ctx, cancel := context.WithTimeout(r.Context(), readRequestTimeout(h.cfg))
+	defer cancel()
 
 	resp := &prompb.ReadResponse{
 		Results: make([]*prompb.QueryResult, 0, len(req.Queries)),
 	}
 
 	for _, q := range req.Queries {
-		timeseries, err := h.fetch(r.Context(), q)
+		// take the slot per query and give it right back, so a long request
+		// cannot monopolise the pool for its whole run; the wait honours the
+		// request deadline, not just a client disconnect
+		if h.sem != nil {
+			select {
+			case h.sem <- struct{}{}:
+			case <-ctx.Done():
+				status = http.StatusServiceUnavailable
+				http.Error(w, errConcurrencyFull.Error(), status)
+				return
+			}
+		}
+
+		timeseries, err := h.fetch(ctx, q)
+
+		if h.sem != nil {
+			<-h.sem
+		}
+
 		if err != nil {
 			status = errorStatus(err)
 			http.Error(w, err.Error(), status)
@@ -169,7 +202,7 @@ func (h *ReadHandler) decodeRequest(r *http.Request) (*prompb.ReadRequest, error
 }
 
 // errConcurrencyFull is reported when the concurrency limit is full and the
-// request context is done while waiting for a slot
+// request deadline is reached while waiting for a slot
 var errConcurrencyFull = errors.New("too many concurrent requests, context done")
 
 // errorStatus maps an internal error to an HTTP status code:

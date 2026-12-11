@@ -383,6 +383,151 @@ func TestReadConcurrencyFull(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
 
+func TestRemoteReadTooManyQueries(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	var fetchCalls int
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		fetchCalls++
+		return nil, nil
+	}
+
+	query := func(name string) *prompb.Query {
+		return &prompb.Query{Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: name,
+		}}}
+	}
+
+	t.Run("over the limit is rejected with 400 before any fetch", func(t *testing.T) {
+		fetchCalls = 0
+
+		queries := make([]*prompb.Query, 0, maxReadRequestQueries+1)
+		for i := 0; i < maxReadRequestQueries+1; i++ {
+			queries = append(queries, query(fmt.Sprintf("q%d", i)))
+		}
+
+		resp, _ := doRead(t, h, &prompb.ReadRequest{Queries: queries})
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Contains(t, string(body), "too many queries")
+		assert.Equal(t, 0, fetchCalls, "fetch must not run when the query count is over the limit")
+	})
+
+	t.Run("at the limit all queries run", func(t *testing.T) {
+		fetchCalls = 0
+
+		queries := make([]*prompb.Query, 0, maxReadRequestQueries)
+		for i := 0; i < maxReadRequestQueries; i++ {
+			queries = append(queries, query(fmt.Sprintf("q%d", i)))
+		}
+
+		resp, rr := doRead(t, h, &prompb.ReadRequest{Queries: queries})
+
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Len(t, rr.Results, maxReadRequestQueries)
+		assert.Equal(t, maxReadRequestQueries, fetchCalls)
+	})
+}
+
+// TestRemoteReadSlotPerQuery pins the per-query semaphore behaviour: the
+// slot is acquired inside the query loop (not once for the whole request) and
+// the acquire waits on the request deadline, not only on the client context.
+// A request queued behind a busy slot must therefore give up with 503 after
+// its deadline even while the client stays connected -- under a
+// hold-for-the-whole-request semaphore it would block forever.
+func TestRemoteReadSlotPerQuery(t *testing.T) {
+	orig := readRequestTimeout
+	readRequestTimeout = func(*config.Config) time.Duration { return 50 * time.Millisecond }
+	t.Cleanup(func() { readRequestTimeout = orig })
+
+	cfg := &config.Config{
+		Prometheus: config.Prometheus{RemoteReadConcurrencyLimit: 1},
+	}
+	h := NewReadHandler(cfg)
+	require.Equal(t, 1, cap(h.sem))
+
+	h.sem <- struct{}{} // hold the only slot for the whole test
+	defer func() { <-h.sem }()
+
+	fetchCalled := false
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		fetchCalled = true
+		return nil, nil
+	}
+
+	queries := make([]*prompb.Query, 0, 3)
+	for i := 0; i < 3; i++ {
+		queries = append(queries, &prompb.Query{Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: fmt.Sprintf("q%d", i),
+		}}})
+	}
+
+	// the client context stays alive: only the request deadline may end this
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(readBody(t, &prompb.ReadRequest{Queries: queries}))).WithContext(ctx))
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not give up waiting for the concurrency slot; slot acquire must respect the request deadline")
+	}
+
+	assert.False(t, fetchCalled, "fetch must not run while waiting for the slot")
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Contains(t, w.Body.String(), "too many concurrent requests")
+}
+
+// TestRemoteReadDeadline checks that one remote_read request carries a
+// deadline across all its queries: a fetch that waits on the request context
+// sees context.DeadlineExceeded when it expires, and the handler maps it to
+// 503 via errorStatus.
+func TestRemoteReadDeadline(t *testing.T) {
+	// the production deadline is at least 30s plus the clickhouse timeouts,
+	// so tests shorten it through the readRequestTimeout hook
+	orig := readRequestTimeout
+	readRequestTimeout = func(*config.Config) time.Duration { return 10 * time.Millisecond }
+	t.Cleanup(func() { readRequestTimeout = orig })
+
+	h := NewReadHandler(&config.Config{})
+
+	var gotErr error
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		<-ctx.Done() // wait for the request deadline to expire
+		gotErr = ctx.Err()
+		return nil, gotErr
+	}
+
+	req := &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: "up",
+		}},
+	}}}
+
+	resp, _ := doRead(t, h, req)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Contains(t, string(body), "context deadline exceeded")
+	assert.ErrorIs(t, gotErr, context.DeadlineExceeded,
+		"fetch must receive the request deadline context, not just the client context")
+}
+
 func TestQueryTimeRange(t *testing.T) {
 	// fixed for stable results; restored after the test
 	timeNow = func() time.Time {

@@ -15,9 +15,15 @@ import (
 )
 
 func TestNewServerTimeouts(t *testing.T) {
-	srv := newServer("127.0.0.1:0", nil)
+	// the write timeout comes from the config via cfg.RequestTimeout();
+	// whatever value is passed must reach the server unchanged
+	writeTimeout := 6*time.Minute + 30*time.Second
+
+	srv := newServer("127.0.0.1:0", nil, writeTimeout)
 
 	assert.Equal(t, 10*time.Second, srv.ReadHeaderTimeout)
+	assert.Equal(t, time.Minute, srv.ReadTimeout)
+	assert.Equal(t, writeTimeout, srv.WriteTimeout)
 	assert.Equal(t, 2*time.Minute, srv.IdleTimeout)
 
 	assert.EqualValues(t, 16<<20, maxRequestBodySize) // 16 MiB
