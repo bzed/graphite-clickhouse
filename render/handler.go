@@ -15,6 +15,7 @@ import (
 	"github.com/lomik/graphite-clickhouse/config"
 	"github.com/lomik/graphite-clickhouse/finder"
 	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
+	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/lomik/graphite-clickhouse/helper/utils"
 	"github.com/lomik/graphite-clickhouse/limiter"
 	"github.com/lomik/graphite-clickhouse/logs"
@@ -186,6 +187,22 @@ func (h *Handler) finder(fetchRequests data.MultiTarget, ctx context.Context, lo
 
 			go func(tf data.TimeFrame, target string, targets *data.Targets, n int) {
 				defer wg.Done()
+
+				// never let a panicking finder goroutine kill the whole
+				// process: degrade this request into a 500 error instead
+				defer func() {
+					if rec := recover(); rec != nil {
+						logger.Error(
+							"panic in finder",
+							zap.Any("reason", rec),
+							zap.Stack("stack"),
+						)
+
+						lock.Lock()
+						errors = append(errors, errs.NewErrorWithCode("internal finder error", http.StatusInternalServerError))
+						lock.Unlock()
+					}
+				}()
 
 				var fndResult finder.Result
 

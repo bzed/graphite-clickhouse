@@ -91,6 +91,60 @@ func TestRenderPanicAnswerIsGeneric(t *testing.T) {
 	assert.NotContains(t, body, "index out of range")
 }
 
+// panicOnSetCache is a cache.BytesCache whose Set panics; it injects a panic
+// into the finder goroutines of the render handler.
+type panicOnSetCache struct{}
+
+func (panicOnSetCache) Get(string) ([]byte, error) { return nil, nil } // miss
+
+func (panicOnSetCache) Set(string, []byte, int32) { panic("cache set exploded") }
+
+// TestRenderFinderPanicBecomesError proves a panic inside a finder goroutine
+// (finder.Find or the cache write around it) is recovered, logged with its
+// stack and turned into an error result for that target: the request answers
+// 500 instead of the panic killing the whole process.
+func TestRenderFinderPanicBecomesError(t *testing.T) {
+	chServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(nil)
+	}))
+	t.Cleanup(chServer.Close)
+
+	cfg := config.New()
+	cfg.ClickHouse.URL = chServer.URL
+	cfg.ClickHouse.QueryParams = []config.QueryParam{
+		{
+			URL:         chServer.URL,
+			DataTimeout: time.Second,
+			Limiter:     limiter.NoopLimiter{},
+		},
+	}
+	// a non-default finder-cache TTL, so the finder phase writes through the
+	// cache and hits the panicking Set
+	cfg.Common.FindCache = panicOnSetCache{}
+	cfg.Common.FindCacheConfig.DefaultTimeoutSec = 300
+
+	h := NewHandler(cfg)
+
+	form := url.Values{}
+	form.Set("from", "1000")
+	form.Set("until", "2000")
+	form.Set("format", "pickle")
+	form.Add("target", "a.b")
+
+	r := httptest.NewRequest(http.MethodPost, "/render/", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+
+	h.ServeHTTP(w, r)
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+
+	body := w.Body.String()
+	assert.NotContains(t, body, "Stack trace")
+	assert.NotContains(t, body, "goroutine")
+	assert.NotContains(t, body, "cache set exploded")
+}
+
 func TestRenderRejectsTooManyTargets(t *testing.T) {
 	h, chRequests := newTestHandler(t, 3)
 
