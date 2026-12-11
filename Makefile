@@ -87,15 +87,29 @@ nfpm-build-%: nfpm.yaml
 # The package lists are expanded inside the recipe (at recipe time, not at
 # parse time), so `make nfpm-deb packagecloud-push-deb` in a single
 # invocation pushes the packages the first target has just built.
-RPM_VERSION := $(subst -,_,$(VERSION))
+#
+# Package file names do not carry $(VERSION) verbatim: nfpm parses VERSION as
+# semver (version_schema defaults to semver) and renders the prerelease after
+# the first '-' as '~<pre>' in a deb name and '~<pre with - replaced by _>' in
+# an rpm name (nfpm v2.49.1 deb.go ConventionalFileName, rpm.go formatVersion;
+# verified against real v2.49.1 output). DEVEL=1, whose VERSION is `git
+# describe` output like 0.14.0-66-gbe2e31b6, therefore names the packages
+# graphite-clickhouse_0.14.0~66-gbe2e31b6_amd64.deb and
+# graphite-clickhouse-0.14.0~66_gbe2e31b6-1.x86_64.rpm. A release version has
+# no '-' and passes through unchanged. VERSION is always v-less and x.y.z here
+# (the DEVEL branch strips the tag's leading 'v'), which is what the
+# substitutions below assume; any other shape fails closed and the message
+# names the pattern that was expected.
+DEB_NAME_VERSION := $(shell printf %s '$(VERSION)' | sed 's/-/~/')
+RPM_NAME_VERSION := $(shell printf %s '$(VERSION)' | sed -e 's/-/~/' -e 's/-/_/g')
 
 # stop on the first failing command; push failures must abort the recipe
 .SHELLFLAGS := -ec
 
 .PHONY: packagecloud-push-rpm
 packagecloud-push-rpm:
-	@pkgs="$(wildcard $(NAME)-$(RPM_VERSION)-1.*.rpm)"; \
-	test -n "$$pkgs" || { echo "packagecloud-push-rpm: no packages matching $(NAME)-$(RPM_VERSION)-1.*.rpm - build them with 'make nfpm-rpm' first" >&2; exit 1; }; \
+	@pkgs="$(wildcard $(NAME)-$(RPM_NAME_VERSION)-1.*.rpm)"; \
+	test -n "$$pkgs" || { echo "packagecloud-push-rpm: no packages matching $(NAME)-$(RPM_NAME_VERSION)-1.*.rpm - build them with 'make nfpm-rpm' first" >&2; exit 1; }; \
 	for pkg in $$pkgs; do \
 		package_cloud push $(REPO)/el/8 $${pkg} || exit 1; \
 		package_cloud push $(REPO)/el/9 $${pkg} || exit 1; \
@@ -104,8 +118,8 @@ packagecloud-push-rpm:
 
 .PHONY: packagecloud-push-deb
 packagecloud-push-deb:
-	@pkgs="$(wildcard $(NAME)_$(VERSION)_*.deb)"; \
-	test -n "$$pkgs" || { echo "packagecloud-push-deb: no packages matching $(NAME)_$(VERSION)_*.deb - build them with 'make nfpm-deb' first" >&2; exit 1; }; \
+	@pkgs="$(wildcard $(NAME)_$(DEB_NAME_VERSION)_*.deb)"; \
+	test -n "$$pkgs" || { echo "packagecloud-push-deb: no packages matching $(NAME)_$(DEB_NAME_VERSION)_*.deb - build them with 'make nfpm-deb' first" >&2; exit 1; }; \
 	for pkg in $$pkgs; do \
 		package_cloud push $(REPO)/ubuntu/jammy    $${pkg} || exit 1; \
 		package_cloud push $(REPO)/ubuntu/noble    $${pkg} || exit 1; \
