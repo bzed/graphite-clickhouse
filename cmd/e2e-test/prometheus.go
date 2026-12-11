@@ -234,7 +234,10 @@ func (p *PrometheusServer) Delete() (string, error) {
 
 func (p *PrometheusServer) Cleanup() {
 	if p.storeDir != "" {
-		os.RemoveAll(p.storeDir)
+		if !keepLogs {
+			os.RemoveAll(p.storeDir)
+		}
+
 		p.storeDir = ""
 	}
 }

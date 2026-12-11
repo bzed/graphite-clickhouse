@@ -214,7 +214,10 @@ func (c *CarbonClickhouse) Delete() (string, error) {
 
 func (c *CarbonClickhouse) Cleanup() {
 	if c.storeDir != "" {
-		os.RemoveAll(c.storeDir)
+		if !keepLogs {
+			os.RemoveAll(c.storeDir)
+		}
+
 		c.storeDir = ""
 	}
 }
