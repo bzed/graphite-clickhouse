@@ -70,8 +70,12 @@ func TestTaggedKeyInjective(t *testing.T) {
 	k2, _ := taggedKey("tags;", truncateSec, fromDate, untilDate, "", nil, "ho;expr='name=~foo.*'", 10000)
 	assert.NotEqual(t, k1, k2)
 
-	v1, _ := taggedValuesKey("values;", truncateSec, fromDate, untilDate, "host", []string{"name=~foo.*"}, "ho", 10000)
-	v2, _ := taggedValuesKey("values;", truncateSec, fromDate, untilDate, "host", nil, "ho;expr='name=~foo.*'", 10000)
+	// The same trick against valuePrefix. The tag field must stay empty so
+	// that, under the old unescaped concatenation, nothing sits between the
+	// valuePrefix and expr fields -- the pair below collides on the very key
+	// bytes the pre-length-prefix encoding produced.
+	v1, _ := taggedValuesKey("values;", truncateSec, fromDate, untilDate, "", []string{"name=~foo.*"}, "ho", 10000)
+	v2, _ := taggedValuesKey("values;", truncateSec, fromDate, untilDate, "", nil, "ho;expr='name=~foo.*'", 10000)
 	assert.NotEqual(t, v1, v2)
 
 	// The same trick against the tag itself
