@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -10,8 +11,10 @@ import (
 	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/lomik/graphite-clickhouse/helper/rollup"
 	"github.com/lomik/graphite-clickhouse/limiter"
+	"github.com/lomik/graphite-clickhouse/metrics"
 	"github.com/lomik/graphite-clickhouse/pkg/alias"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFetchWorkerPanicBecomesError(t *testing.T) {
@@ -47,6 +50,60 @@ func TestFetchWorkerPanicBecomesError(t *testing.T) {
 	assert.Equal(t, "internal render error", e.Error())
 	assert.Equal(t, 500, e.Code)
 }
+
+func TestCheckMetricsLimitCountsDuplicates(t *testing.T) {
+	cfg := config.New()
+	cfg.Common.MaxMetricsPerTarget = 5
+
+	targets := NewTargets([]string{"dup.target"}, alias.New())
+	res := dupFinderResult{}
+	for i := 0; i < 6; i++ {
+		targets.AM.MergeTarget(res, "dup.target", false)
+	}
+
+	// one distinct metric name, received six times
+	assert.Equal(t, 1, targets.AM.Len())
+	assert.Equal(t, 6, targets.AM.Size())
+
+	m := MultiTarget{
+		TimeFrame{From: 1000, Until: 2000, MaxDataPoints: 100}: targets,
+	}
+
+	err := m.checkMetricsLimitExceeded(cfg.Common.MaxMetricsPerTarget)
+	require.Error(t, err)
+
+	var e errs.ErrorWithCode
+	assert.True(t, errors.As(err, &e))
+	assert.Contains(t, e.Error(), "metrics limit exceeded")
+	assert.Equal(t, http.StatusForbidden, e.Code)
+}
+
+func TestCheckMetricsLimitWithinLimit(t *testing.T) {
+	cfg := config.New()
+	cfg.Common.MaxMetricsPerTarget = 5
+
+	targets := NewTargets([]string{"dup.target"}, alias.New())
+	res := dupFinderResult{}
+	for i := 0; i < 5; i++ {
+		targets.AM.MergeTarget(res, "dup.target", false)
+	}
+
+	m := MultiTarget{
+		TimeFrame{From: 1000, Until: 2000, MaxDataPoints: 100}: targets,
+	}
+
+	assert.NoError(t, m.checkMetricsLimitExceeded(cfg.Common.MaxMetricsPerTarget))
+}
+
+// dupFinderResult is a finder.Result yielding a single metric for every
+// MergeTarget call
+type dupFinderResult struct{}
+
+func (dupFinderResult) List() [][]byte              { return nil }
+func (dupFinderResult) Series() [][]byte            { return [][]byte{[]byte("dup.metric")} }
+func (dupFinderResult) Abs(s []byte) []byte         { return s }
+func (dupFinderResult) Bytes() ([]byte, error)      { return nil, nil }
+func (dupFinderResult) Stats() []metrics.FinderStat { return nil }
 
 func Test_getDataTimeout(t *testing.T) {
 	tests := []struct {
