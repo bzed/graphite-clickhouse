@@ -41,7 +41,7 @@ func TestPrometheusServerTimeouts(t *testing.T) {
 
 	assert.Equal(t, 10*time.Second, srv.ReadHeaderTimeout)
 	assert.Equal(t, time.Minute, srv.ReadTimeout)
-	assert.Equal(t, 6*time.Minute+30*time.Second, srv.WriteTimeout)
+	assert.Equal(t, 7*time.Minute+30*time.Second, srv.WriteTimeout) // 2x index + max data + 30s
 	assert.Equal(t, cfg.RequestTimeout(), srv.WriteTimeout)
 	assert.Equal(t, 2*time.Minute, srv.IdleTimeout)
 

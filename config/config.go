@@ -757,10 +757,15 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 }
 
 // RequestTimeout returns the time a full request/response cycle may take:
-// the index timeout plus the largest data timeout that can apply to it (the
-// default or any query-params override), plus a 30-second margin for the work
-// around the queries (queueing, marshalling, writing the reply). HTTP servers
-// use it as their write timeout.
+// the worst-case phase composition of a request under limiter contention --
+// the index phase can take up to twice the index timeout (the finder limiter
+// queue wait is bounded by IndexTimeout, and the find queries then run with
+// their own IndexTimeout, possibly one after the other), plus the largest
+// data timeout that can apply to it (the default or any query-params
+// override; the data phase shares one ctx for its wait and its queries),
+// plus a 30-second margin for the work around the queries (queueing,
+// marshalling, writing the reply). HTTP servers use it as their write
+// timeout.
 func (c *Config) RequestTimeout() time.Duration {
 	dataTimeout := c.ClickHouse.DataTimeout
 	for _, qp := range c.ClickHouse.QueryParams {
@@ -769,7 +774,7 @@ func (c *Config) RequestTimeout() time.Duration {
 		}
 	}
 
-	return c.ClickHouse.IndexTimeout + dataTimeout + 30*time.Second
+	return 2*c.ClickHouse.IndexTimeout + dataTimeout + 30*time.Second
 }
 
 // NeedLoadAvgColect check if load avg collect is neeeded

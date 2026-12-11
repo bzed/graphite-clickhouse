@@ -1344,8 +1344,13 @@ func TestGetQueryParam(t *testing.T) {
 }
 
 // TestRequestTimeoutCoversQueryParams checks that the request timeout covers
-// the index timeout plus the largest data timeout that can apply to a request
-// (the default or any query-params override), plus a 30s margin.
+// the worst-case phase composition of a render under limiter contention: the
+// index phase can take up to 2x the index timeout (finder limiter queue wait
+// bounded by IndexTimeout, then the find queries with their own IndexTimeout,
+// possibly run one after the other by the tagged finder), plus the largest
+// data timeout that can apply to the request (the default or any query-params
+// override; the data phase's wait and queries share one ctx), plus a 30s
+// margin for the work around the queries.
 func TestRequestTimeoutCoversQueryParams(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1363,7 +1368,7 @@ func TestRequestTimeoutCoversQueryParams(t *testing.T) {
 					{DataTimeout: 0}, // defaulted during unmarshal; the method must not rely on that
 				},
 			}},
-			want: 6*time.Minute + 30*time.Second,
+			want: 2*time.Minute + 5*time.Minute + 30*time.Second,
 		},
 		{
 			name: "query params shorter than the default do not shrink the timeout",
@@ -1372,7 +1377,7 @@ func TestRequestTimeoutCoversQueryParams(t *testing.T) {
 				DataTimeout:  time.Minute,
 				QueryParams:  []QueryParam{{DataTimeout: 30 * time.Second}},
 			}},
-			want: 2*time.Minute + 30*time.Second,
+			want: 3*time.Minute + 30*time.Second,
 		},
 		{
 			name: "no query params",
@@ -1380,7 +1385,17 @@ func TestRequestTimeoutCoversQueryParams(t *testing.T) {
 				IndexTimeout: 4 * time.Second,
 				DataTimeout:  64 * time.Second,
 			}},
-			want: 4*time.Second + 64*time.Second + 30*time.Second,
+			want: 8*time.Second + 64*time.Second + 30*time.Second,
+		},
+		{
+			// pins the formula itself: 2*IndexTimeout + max data timeout + 30s
+			name: "budget is two index phases plus the data phase plus the margin",
+			cfg: Config{ClickHouse: ClickHouse{
+				IndexTimeout: 90 * time.Second,
+				DataTimeout:  45 * time.Second,
+				QueryParams:  []QueryParam{{DataTimeout: 60 * time.Second}},
+			}},
+			want: 2*90*time.Second + 60*time.Second + 30*time.Second,
 		},
 	}
 

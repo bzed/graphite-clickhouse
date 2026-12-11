@@ -28,7 +28,8 @@ func run(cfg *config.Config) (net.Addr, *http.Server, error) {
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       httpReadTimeout,
 		// the whole exchange is bounded by the same budget as the main
-		// server: index timeout + largest data timeout + 30s margin
+		// server: 2x index timeout (finder queue wait + find queries) +
+		// largest data timeout + 30s margin
 		WriteTimeout: cfg.RequestTimeout(),
 		IdleTimeout:  2 * time.Minute,
 	}
