@@ -10,6 +10,7 @@ import (
 
 	"github.com/klauspost/compress/snappy"
 	"github.com/lomik/graphite-clickhouse/config"
+	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
 	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/lomik/graphite-clickhouse/limiter"
 	"github.com/lomik/graphite-clickhouse/logs"
@@ -148,8 +149,7 @@ func (h *ReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err != nil {
-			status = errorStatus(err)
-			http.Error(w, err.Error(), status)
+			status = writeErrorResponse(w, err)
 			return
 		}
 
@@ -227,4 +227,34 @@ func errorStatus(err error) int {
 	}
 
 	return http.StatusInternalServerError
+}
+
+// writeErrorResponse answers err and returns its HTTP status. ClickHouse
+// storage errors (and their wrapped forms, e.g. "prepareData failed: ...")
+// go through clickhouse.HandleError, the single gate that turns storage
+// errors into answers with generic messages -- an upstream body (table
+// names, query text, internal addresses, reverse-proxy error pages) must
+// never reach the client. The handler's own request errors (errTooLarge,
+// errBadRequest, ...) and context/limiter errors keep their errorStatus
+// mapping and their short, safe text.
+func writeErrorResponse(w http.ResponseWriter, err error) int {
+	var (
+		errWithDescr *clickhouse.ErrWithDescr
+		errWithCode  errs.ErrorWithCode
+	)
+
+	switch {
+	case errors.As(err, &errWithDescr):
+		// pass the storage error itself: HandleError type-asserts at the top level
+		status, _ := clickhouse.HandleError(w, errWithDescr)
+		return status
+	case errors.As(err, &errWithCode):
+		status, _ := clickhouse.HandleError(w, errs.NewErrorWithCode(errWithCode.Error(), errWithCode.Code))
+		return status
+	}
+
+	status := errorStatus(err)
+	http.Error(w, err.Error(), status)
+
+	return status
 }

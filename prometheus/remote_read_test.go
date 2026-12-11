@@ -9,11 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/klauspost/compress/snappy"
 	"github.com/lomik/graphite-clickhouse/config"
+	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
+	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/lomik/graphite-clickhouse/limiter"
 	"github.com/prometheus/prometheus/prompb"
 	"github.com/stretchr/testify/assert"
@@ -526,6 +529,124 @@ func TestRemoteReadDeadline(t *testing.T) {
 	assert.Contains(t, string(body), "context deadline exceeded")
 	assert.ErrorIs(t, gotErr, context.DeadlineExceeded,
 		"fetch must receive the request deadline context, not just the client context")
+}
+
+// TestRemoteReadSanitizesClickHouseErrors proves a raw ClickHouse error from
+// the query stack never reaches the client: the answer carries the status
+// clickhouse.HandleError gives for the same error, and neither the upstream
+// body nor table details appear in it.
+func TestRemoteReadSanitizesClickHouseErrors(t *testing.T) {
+	const chBody404 = "Code: 60. DB::Exception: Table default.graphite_tagged doesn't exist (UNKNOWN_TABLE)"
+
+	wrapErr := clickhouse.NewErrWithDescr("Malformed response from clickhouse", "<internal parse detail>")
+
+	req := &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: "up",
+		}},
+	}}}
+
+	tests := []struct {
+		name string
+		err  error
+		// the error HandleError is asked about: a wrapped storage error is
+		// routed through its storage part, so that is the reference
+		refErr error
+	}{
+		{
+			name: "ErrWithDescr carrying a ClickHouse body",
+			err:  clickhouse.NewErrWithDescr("clickhouse response status 404", chBody404),
+		},
+		{
+			// since the 5xx error is built in the clickhouse helper with just
+			// the status, the body never enters the error message
+			name: "ErrorWithCode from a reverse-proxy 502",
+			err:  errs.NewErrorWithCode("clickhouse response status 502", http.StatusBadGateway),
+		},
+		{
+			name:   "storage error wrapped by the fetch stack",
+			err:    fmt.Errorf("prepareData failed: %w", wrapErr),
+			refErr: wrapErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := NewReadHandler(&config.Config{})
+			h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+				return nil, tt.err
+			}
+
+			resp, _ := doRead(t, h, req)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+
+			notIn := []string{"DB::Exception", "doesn't exist", "internal parse detail", "secret-internal-detail"}
+			for _, s := range notIn {
+				assert.NotContains(t, string(body), s)
+			}
+
+			// the status must be what HandleError gives for the storage error
+			refErr := tt.refErr
+			if refErr == nil {
+				refErr = tt.err
+			}
+
+			ref := httptest.NewRecorder()
+			wantStatus, _ := clickhouse.HandleError(ref, refErr)
+			assert.Equal(t, wantStatus, resp.StatusCode)
+			assert.Equal(t, strings.TrimSpace(ref.Body.String()), strings.TrimSpace(string(body)))
+		})
+	}
+
+	t.Run("storage error through the real fetch stack", func(t *testing.T) {
+		// a stub ClickHouse where the tagged lookup fails with a Code: 60 body
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(chBody404))
+		}))
+		defer srv.Close()
+
+		cfg := &config.Config{
+			ClickHouse: config.ClickHouse{
+				URL:          srv.URL,
+				TaggedTable:  "graphite_tagged",
+				IndexTimeout: time.Second,
+				QueryParams: []config.QueryParam{{
+					URL:         srv.URL,
+					DataTimeout: time.Second,
+					Limiter:     limiter.NoopLimiter{},
+				}},
+			},
+		}
+		h := NewReadHandler(cfg)
+
+		resp, _ := doRead(t, h, req)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		assert.NotContains(t, string(body), "DB::Exception")
+		assert.NotContains(t, string(body), "doesn't exist")
+		assert.Contains(t, string(body), "Storage default tables damaged")
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	})
+
+	t.Run("handler sentinel errors keep their own answer", func(t *testing.T) {
+		h := NewReadHandler(&config.Config{})
+		h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+			return nil, errNoPositiveMatchers
+		}
+
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(readBody(t, &prompb.ReadRequest{Queries: []*prompb.Query{{
+			Matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_NEQ, Name: "job", Value: "x"}},
+		}}}))))
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, w.Body.String(), "at least one matcher must select a non-empty value")
+	})
 }
 
 func TestQueryTimeRange(t *testing.T) {
