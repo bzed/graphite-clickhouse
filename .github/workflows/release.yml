@@ -22,7 +22,8 @@ jobs:
       contents: write # upload release assets
     env:
       CGO_ENABLED: 0
-      PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}
+      # non-secret gate: the token value itself is exposed to the push step only
+      PACKAGECLOUD_TOKEN_SET: ${{ secrets.PACKAGECLOUD_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -51,8 +52,10 @@ jobs:
           ./out/graphite-clickhouse-linux-amd64 -version
 
       - name: Push packages to the stable repo
-        if: env.PACKAGECLOUD_TOKEN != ''
+        if: env.PACKAGECLOUD_TOKEN_SET == 'true'
         run: make packagecloud-stable
+        env:
+          PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}
 
       - name: Upload release assets
         uses: softprops/action-gh-release@v3

@@ -84,17 +84,19 @@ nfpm-build-%: nfpm.yaml
 
 # packagecloud push targets fail closed: a missing token, missing packages or
 # a failing `package_cloud push` must fail the build, never silently skip.
+# The package lists are expanded inside the recipe (at recipe time, not at
+# parse time), so `make nfpm-deb packagecloud-push-deb` in a single
+# invocation pushes the packages the first target has just built.
 RPM_VERSION := $(subst -,_,$(VERSION))
-RPM_PACKAGES := $(wildcard $(NAME)-$(RPM_VERSION)-1.*.rpm)
-DEB_PACKAGES := $(wildcard $(NAME)_$(VERSION)_*.deb)
 
 # stop on the first failing command; push failures must abort the recipe
 .SHELLFLAGS := -ec
 
 .PHONY: packagecloud-push-rpm
 packagecloud-push-rpm:
-	@test -n "$(RPM_PACKAGES)" || { echo "packagecloud-push-rpm: no packages matching $(NAME)-$(RPM_VERSION)-1.*.rpm - build them with 'make nfpm-rpm' first" >&2; exit 1; }
-	for pkg in $(RPM_PACKAGES); do \
+	@pkgs="$(wildcard $(NAME)-$(RPM_VERSION)-1.*.rpm)"; \
+	test -n "$$pkgs" || { echo "packagecloud-push-rpm: no packages matching $(NAME)-$(RPM_VERSION)-1.*.rpm - build them with 'make nfpm-rpm' first" >&2; exit 1; }; \
+	for pkg in $$pkgs; do \
 		package_cloud push $(REPO)/el/8 $${pkg} || exit 1; \
 		package_cloud push $(REPO)/el/9 $${pkg} || exit 1; \
 		package_cloud push $(REPO)/el/10 $${pkg} || exit 1; \
@@ -102,8 +104,9 @@ packagecloud-push-rpm:
 
 .PHONY: packagecloud-push-deb
 packagecloud-push-deb:
-	@test -n "$(DEB_PACKAGES)" || { echo "packagecloud-push-deb: no packages matching $(NAME)_$(VERSION)_*.deb - build them with 'make nfpm-deb' first" >&2; exit 1; }
-	for pkg in $(DEB_PACKAGES); do \
+	@pkgs="$(wildcard $(NAME)_$(VERSION)_*.deb)"; \
+	test -n "$$pkgs" || { echo "packagecloud-push-deb: no packages matching $(NAME)_$(VERSION)_*.deb - build them with 'make nfpm-deb' first" >&2; exit 1; }; \
+	for pkg in $$pkgs; do \
 		package_cloud push $(REPO)/ubuntu/jammy    $${pkg} || exit 1; \
 		package_cloud push $(REPO)/ubuntu/noble    $${pkg} || exit 1; \
 		package_cloud push $(REPO)/debian/bookworm $${pkg} || exit 1; \

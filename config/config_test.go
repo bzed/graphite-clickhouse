@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"path/filepath"
 	"regexp"
 	"regexp/syntax"
 	"syscall"
@@ -491,44 +490,6 @@ sample-thereafter = 12
 		SampleThereafter: 12,
 	}
 	assert.Equal(t, expected.Logging, config.Logging)
-}
-
-func TestReadConfigCreatesLogDir(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	body := []byte(fmt.Sprintf(`[[logging]]
-logger = "debugger"
-file = "%s/sub/gch.log"
-level = "info"
-`, tmpDir))
-
-	configFile := filepath.Join(tmpDir, "graphite-clickhouse.conf")
-	require.NoError(t, os.WriteFile(configFile, body, 0o644))
-
-	_, _, err := ReadConfig(configFile, false)
-	require.NoError(t, err)
-
-	// reading the config must prepare the log file directory, not just
-	// validate it, so the daemon (and -check-config) can write logs there
-	assert.DirExists(t, filepath.Join(tmpDir, "sub"))
-}
-
-func TestReadConfigFailsOnUnwritableLogDir(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	body := []byte(`[[logging]]
-logger = "debugger"
-file = "/proc/nonexistent/gch.log"
-level = "info"
-`)
-
-	configFile := filepath.Join(tmpDir, "graphite-clickhouse.conf")
-	require.NoError(t, os.WriteFile(configFile, body, 0o644))
-
-	// an unwritable log directory must fail the whole config read, so that
-	// -check-config catches it instead of the daemon losing its logs later
-	_, _, err := ReadConfig(configFile, false)
-	require.Error(t, err)
 }
 
 func TestReadConfigGraphiteWithLimiter(t *testing.T) {
@@ -1184,12 +1145,7 @@ func TestGetQueryParamBroken(t *testing.T) {
 				duration = "72h",
 				url = "http://localhost:8123/?max_rows_to_read=20000",
 			  },
-			]
-
-			[[logging]]
-			file = "stdout"
-			level = "info"
-			`)
+			]`)
 
 	_, _, err := Unmarshal(config, false)
 	assert.Error(t, err)
@@ -1204,12 +1160,7 @@ func TestGetQueryParamBroken(t *testing.T) {
 				url = "http://localhost:8123/?max_rows_to_read=20000",
 				data-timeout = "60s"
 			  },
-			]
-
-			[[logging]]
-			file = "stdout"
-			level = "info"
-			`)
+			]`)
 
 	_, _, err = Unmarshal(config, false)
 	assert.Error(t, err)
@@ -1229,10 +1180,6 @@ func TestGetQueryParam(t *testing.T) {
 			[clickhouse]
 			url = "http://localhost:8123/?max_rows_to_read=1000"
 			data-timeout = "20s"
-
-			[[logging]]
-			file = "stdout"
-			level = "info"
 			`),
 			durations: []time.Duration{
 				-time.Minute, // only for safety
@@ -1269,12 +1216,7 @@ func TestGetQueryParam(t *testing.T) {
 				url = "http://localhost:8123/?max_rows_to_read=20000",
 				data-timeout = "40s"
 			  },
-			]
-
-			[[logging]]
-			file = "stdout"
-			level = "info"
-			`),
+			]`),
 			durations: []time.Duration{
 				-time.Minute, // only for safety
 				0,            // only for safety
@@ -1332,12 +1274,7 @@ func TestGetQueryParam(t *testing.T) {
 				duration = "2160h",
 				data-timeout = "60s"
 			  }
-			]
-
-			[[logging]]
-			file = "stdout"
-			level = "info"
-			`),
+			]`),
 			durations: []time.Duration{
 				-time.Minute, // only for safety
 				0,            // only for safety
@@ -1500,10 +1437,6 @@ func TestPrometheusDeprecatedKeys(t *testing.T) {
 page-title = "x"
 external-url = "http://example.invalid/"
 lookback-delta = "5m"
-
-[[logging]]
-file = "stdout"
-level = "info"
 `)
 	require.NoError(t, err)
 

@@ -84,10 +84,6 @@ func TestFindHandlerUsesFindLimiter(t *testing.T) {
 	index-timeout = "500ms"
 	find-concurrent-queries = 1
 	tags-concurrent-queries = 0
-
-[[logging]]
-file = "stdout"
-level = "info"
 `, srv.URL))
 
 	cfg, _, err := config.Unmarshal(cfgBody, false)
