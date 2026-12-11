@@ -19,6 +19,14 @@ func DoHTTPOverTCP(ctx context.Context, transport *http.Transport, req *http.Req
 		return nil, err
 	}
 
+	// bound the whole exchange (TLS handshake, request write, response read)
+	// with a wall-clock deadline derived from timeout; set BEFORE the
+	// handshake, so the handshake is bounded by it too and not only by ctx
+	if err = conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+
 	// DialContext is the plaintext dialer: the transport's TLS configuration
 	// is applied only here, so an https DSN would otherwise send the
 	// credentials in clear over the wire.
@@ -43,13 +51,12 @@ func DoHTTPOverTCP(ctx context.Context, transport *http.Transport, req *http.Req
 		conn = tlsConn
 	}
 
-	err = conn.SetDeadline(time.Now().Add(timeout))
-	if err != nil {
-		return nil, err
-	}
-
+	// every error return below closes conn: a failed progress-check query
+	// must not leak its fd. There is no defer, because on success conn keeps
+	// streaming the response body for the caller.
 	err = req.Write(conn)
 	if err != nil {
+		_ = conn.Close()
 		return nil, err
 	}
 
@@ -63,6 +70,10 @@ func DoHTTPOverTCP(ctx context.Context, transport *http.Transport, req *http.Req
 				fake_body_delimer := bytes.NewBuffer([]byte{'\r', '\n', '\r', '\n'})
 
 				resp, err := http.ReadResponse(bufio.NewReader(io.MultiReader(&backup_buf, fake_body_delimer)), nil)
+				// the response headers are already parsed into resp.Header;
+				// the caller reads the progress stats from them, not from the
+				// body, so closing conn here is safe
+				_ = conn.Close()
 				if err != nil {
 					return nil, err
 				}
@@ -70,6 +81,7 @@ func DoHTTPOverTCP(ctx context.Context, transport *http.Transport, req *http.Req
 				return resp, netErr
 			}
 
+			_ = conn.Close()
 			return nil, err
 		}
 
@@ -80,6 +92,11 @@ func DoHTTPOverTCP(ctx context.Context, transport *http.Transport, req *http.Req
 
 	full_resp_stream := io.MultiReader(&backup_buf, conn)
 	resp, err := http.ReadResponse(bufio.NewReader(full_resp_stream), nil)
+	if err != nil {
+		// ReadResponse returns a nil resp on error, so the caller cannot use
+		// it: do not leak the conn
+		_ = conn.Close()
+	}
 
 	return resp, err
 }
