@@ -140,13 +140,24 @@ func escapeRegex(s string) string {
 	return s
 }
 
-func likeEscape(s string) string {
+// likeLayer escapes the LIKE pattern metacharacters (\, _ and %) with a
+// backslash, so the result matches them literally. The backslash itself is
+// escaped first, before it is introduced by the other escapes.
+func likeLayer(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `_`, `\_`)
 	s = strings.ReplaceAll(s, `%`, `\%`)
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `'`, `\'`)
 
 	return s
+}
+
+// likeEscape escapes s so that it is literal both as a ClickHouse
+// string-literal body and as a LIKE pattern body: the LIKE layer runs first
+// (escaping \, _ and %), then the string-literal escape (escaping \ and ').
+// With the layers the other way round, `\_` would lose its LIKE escape and
+// over-match by one character.
+func likeEscape(s string) string {
+	return escape(likeLayer(s))
 }
 
 func quote(value interface{}) string {

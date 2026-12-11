@@ -66,6 +66,65 @@ func TestGlobExpandSimpleCap(t *testing.T) {
 	})
 }
 
+// TestLikeEscapeLayerOrder pins the escaping layers of likeEscape: the LIKE
+// layer (escape \, _ and % with a backslash) is applied FIRST, then the
+// string-literal escape. With the layers the other way round, metacharacter
+// inputs like `\_` lose their LIKE escape and over-match by one character.
+func TestLikeEscapeLayerOrder(t *testing.T) {
+	// Every backslash of the LIKE layer is doubled again by the
+	// string-literal escape, hence the counts below.
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			// LIKE layer \\\_ ; literal layer six backslashes + _
+			name: "backslash-underscore stays literal",
+			in:   `\_`,
+			want: strings.Repeat(`\`, 6) + `_`,
+		},
+		{
+			// LIKE layer \\\% ; literal layer six backslashes + %
+			name: "backslash-percent stays literal",
+			in:   `\%`,
+			want: strings.Repeat(`\`, 6) + `%`,
+		},
+		{
+			// LIKE layer \\ ; literal layer four backslashes
+			name: "lone backslash stays literal",
+			in:   `\`,
+			want: strings.Repeat(`\`, 4),
+		},
+		{
+			name: "underscore stays literal",
+			in:   `_`,
+			want: strings.Repeat(`\`, 2) + `_`,
+		},
+		{
+			name: "percent stays literal",
+			in:   `%`,
+			want: strings.Repeat(`\`, 2) + `%`,
+		},
+		{
+			name: "quote is escaped for the string literal",
+			in:   `'`,
+			want: `\'`,
+		},
+		{
+			name: "plain text is untouched",
+			in:   `abc`,
+			want: `abc`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, likeEscape(tt.in))
+		})
+	}
+}
+
 func TestGlobToRegexp(t *testing.T) {
 	table := []struct {
 		glob   string
