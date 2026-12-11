@@ -24,7 +24,7 @@ const MaxGlobExpansion = 1024
 // workaraund for Grafana multi-value variables, expand S{a,b,c}E to [SaE,SbE,ScE]
 func GlobExpandSimple(value, prefix string, result *[]string) error {
 	if len(*result) >= MaxGlobExpansion {
-		return errs.NewErrorWithCode("glob expands to more than 1024 values", http.StatusBadRequest)
+		return errs.NewErrorWithCode(fmt.Sprintf("glob expands to more than %d values", MaxGlobExpansion), http.StatusBadRequest)
 	}
 
 	if len(value) == 0 {
