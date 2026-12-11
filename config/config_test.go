@@ -228,6 +228,59 @@ func TestKnownDataTableContext(t *testing.T) {
 	assert.Equal(t, map[string]bool{ContextGraphite: true, ContextPrometheus: true}, knownDataTableContext)
 }
 
+// TestPrometheusNeedsDataTable verifies that a config enabling the Prometheus
+// remote_read API ([prometheus] listen) is rejected when it defines data
+// tables but none serves the "prometheus" context. Configs without data
+// tables, or without a prometheus listen, still load.
+func TestPrometheusNeedsDataTable(t *testing.T) {
+	tests := []struct {
+		name    string
+		listen  string
+		tables  []DataTable
+		wantErr bool
+	}{
+		{
+			name:    "listen set, tables without prometheus context",
+			listen:  ":9092",
+			tables:  []DataTable{{Table: "graphite_data", Context: []string{ContextGraphite}}},
+			wantErr: true,
+		},
+		{
+			name:   "listen set, table with prometheus context",
+			listen: ":9092",
+			tables: []DataTable{{Table: "prom_data", Context: []string{ContextPrometheus}}},
+		},
+		{
+			name:    "listen empty",
+			listen:  "",
+			tables:  []DataTable{{Table: "graphite_data", Context: []string{ContextGraphite}}},
+			wantErr: false,
+		},
+		{
+			name:    "listen set, zero data tables",
+			listen:  ":9092",
+			tables:  nil,
+			wantErr: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := New()
+			cfg.Prometheus.Listen = test.listen
+			cfg.DataTable = test.tables
+
+			err := cfg.ProcessDataTables()
+			if test.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), ContextPrometheus)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestReadConfig(t *testing.T) {
 	body := []byte(
 		`[common]
@@ -337,6 +390,7 @@ sample-thereafter = 12
 		MaxCPU:                 15,
 		MaxMetricsInFindAnswer: 13,
 		MaxMetricsPerTarget:    16,
+		MaxTargetsPerRequest:   10000,
 		TargetBlacklist:        []string{"^blacklisted"},
 		Blacklist:              make([]*regexp.Regexp, 1),
 		MemoryReturnInterval:   12150000000,
@@ -575,6 +629,7 @@ sample-thereafter = 12
 		MaxCPU:                 15,
 		MaxMetricsInFindAnswer: 13,
 		MaxMetricsPerTarget:    16,
+		MaxTargetsPerRequest:   10000,
 		TargetBlacklist:        []string{"^blacklisted"},
 		Blacklist:              make([]*regexp.Regexp, 1),
 		MemoryReturnInterval:   12150000000,
@@ -895,6 +950,7 @@ sample-thereafter = 12
 		MaxCPU:                 15,
 		MaxMetricsInFindAnswer: 13,
 		MaxMetricsPerTarget:    16,
+		MaxTargetsPerRequest:   10000,
 		TargetBlacklist:        []string{"^blacklisted"},
 		Blacklist:              make([]*regexp.Regexp, 1),
 		MemoryReturnInterval:   12150000000,
@@ -1283,6 +1339,69 @@ func TestGetQueryParam(t *testing.T) {
 			} else {
 				t.Errorf("Load config error = %v", err)
 			}
+		})
+	}
+}
+
+// TestRequestTimeoutCoversQueryParams checks that the request timeout covers
+// the worst-case phase composition of a render under limiter contention: the
+// index phase can take up to 2x the index timeout (finder limiter queue wait
+// bounded by IndexTimeout, then the find queries with their own IndexTimeout,
+// possibly run one after the other by the tagged finder), plus the largest
+// data timeout that can apply to the request (the default or any query-params
+// override; the data phase's wait and queries share one ctx), plus a 30s
+// margin for the work around the queries.
+func TestRequestTimeoutCoversQueryParams(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  Config
+		want time.Duration
+	}{
+		{
+			name: "query param with a longer data timeout wins",
+			cfg: Config{ClickHouse: ClickHouse{
+				IndexTimeout: time.Minute,
+				DataTimeout:  time.Minute,
+				QueryParams: []QueryParam{
+					{DataTimeout: time.Minute},
+					{DataTimeout: 5 * time.Minute},
+					{DataTimeout: 0}, // defaulted during unmarshal; the method must not rely on that
+				},
+			}},
+			want: 2*time.Minute + 5*time.Minute + 30*time.Second,
+		},
+		{
+			name: "query params shorter than the default do not shrink the timeout",
+			cfg: Config{ClickHouse: ClickHouse{
+				IndexTimeout: time.Minute,
+				DataTimeout:  time.Minute,
+				QueryParams:  []QueryParam{{DataTimeout: 30 * time.Second}},
+			}},
+			want: 3*time.Minute + 30*time.Second,
+		},
+		{
+			name: "no query params",
+			cfg: Config{ClickHouse: ClickHouse{
+				IndexTimeout: 4 * time.Second,
+				DataTimeout:  64 * time.Second,
+			}},
+			want: 8*time.Second + 64*time.Second + 30*time.Second,
+		},
+		{
+			// pins the formula itself: 2*IndexTimeout + max data timeout + 30s
+			name: "budget is two index phases plus the data phase plus the margin",
+			cfg: Config{ClickHouse: ClickHouse{
+				IndexTimeout: 90 * time.Second,
+				DataTimeout:  45 * time.Second,
+				QueryParams:  []QueryParam{{DataTimeout: 60 * time.Second}},
+			}},
+			want: 2*90*time.Second + 60*time.Second + 30*time.Second,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.cfg.RequestTimeout())
 		})
 	}
 }

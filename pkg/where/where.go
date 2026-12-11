@@ -15,8 +15,18 @@ func unsafeString(b []byte) string {
 	return *(*string)(unsafe.Pointer(&b))
 }
 
+// MaxGlobExpansion is the maximum number of values a brace glob in a
+// caller-supplied tag value may expand to. Expansions over the cap are
+// rejected, so a request cannot exhaust memory by nesting brace
+// alternations (each group doubles the number of values).
+const MaxGlobExpansion = 1024
+
 // workaraund for Grafana multi-value variables, expand S{a,b,c}E to [SaE,SbE,ScE]
 func GlobExpandSimple(value, prefix string, result *[]string) error {
+	if len(*result) >= MaxGlobExpansion {
+		return errs.NewErrorWithCode(fmt.Sprintf("glob expands to more than %d values", MaxGlobExpansion), http.StatusBadRequest)
+	}
+
 	if len(value) == 0 {
 		// we at the end of glob
 		*result = append(*result, prefix)
@@ -130,13 +140,24 @@ func escapeRegex(s string) string {
 	return s
 }
 
-func likeEscape(s string) string {
+// likeLayer escapes the LIKE pattern metacharacters (\, _ and %) with a
+// backslash, so the result matches them literally. The backslash itself is
+// escaped first, before it is introduced by the other escapes.
+func likeLayer(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `_`, `\_`)
 	s = strings.ReplaceAll(s, `%`, `\%`)
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `'`, `\'`)
 
 	return s
+}
+
+// likeEscape escapes s so that it is literal both as a ClickHouse
+// string-literal body and as a LIKE pattern body: the LIKE layer runs first
+// (escaping \, _ and %), then the string-literal escape (escaping \ and ').
+// With the layers the other way round, `\_` would lose its LIKE escape and
+// over-match by one character.
+func likeEscape(s string) string {
+	return escape(likeLayer(s))
 }
 
 func quote(value interface{}) string {
@@ -155,16 +176,28 @@ func quote(value interface{}) string {
 }
 
 func quoteRegex(key, value string) string {
-	startLine := value[0] == '^'
-	if startLine {
-		return fmt.Sprintf("'^%s%s%s'", key, opEq, escapeRegex(value[1:]))
+	k := escape(regexp.QuoteMeta(key))
+
+	if value[0] == '^' {
+		return fmt.Sprintf("'^%s%s%s'", k, opEq, escapeRegex(value[1:]))
 	}
 
-	return fmt.Sprintf("'^%s%s.*%s'", key, opEq, escapeRegex(value))
+	return fmt.Sprintf("'^%s%s.*%s'", k, opEq, escapeRegex(value))
 }
 
-func Like(field, s string) string {
-	return fmt.Sprintf("%s LIKE '%s'", field, s)
+// LikeEscape escapes s so that it is literal both as a ClickHouse
+// string-literal body and as a LIKE pattern body.
+func LikeEscape(s string) string {
+	return likeEscape(s)
+}
+
+// LikePattern builds a LIKE predicate from an already-escaped pattern;
+// callers insert '%' themselves where a wildcard is intended. The
+// escapedPattern argument must have been escaped with LikeEscape (or be
+// built only from escaped material and wildcards): passing raw input
+// produces an unescaped (wrong) predicate.
+func LikePattern(field, escapedPattern string) string {
+	return fmt.Sprintf("%s LIKE '%s'", field, escapedPattern)
 }
 
 func Eq(field, value interface{}) string {

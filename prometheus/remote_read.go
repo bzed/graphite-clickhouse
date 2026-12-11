@@ -10,6 +10,7 @@ import (
 
 	"github.com/klauspost/compress/snappy"
 	"github.com/lomik/graphite-clickhouse/config"
+	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
 	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/lomik/graphite-clickhouse/limiter"
 	"github.com/lomik/graphite-clickhouse/logs"
@@ -26,6 +27,11 @@ const (
 	// maxReadRequestDecodedSize is the maximum snappy-decoded request size (32 MiB),
 	// checked with snappy.DecodedLen before decoding
 	maxReadRequestDecodedSize = 32 << 20
+
+	// maxReadRequestQueries bounds how many stored queries one request may
+	// execute; the byte caps above do not count messages, and a single small
+	// upload must not turn into an unbounded number of ClickHouse queries
+	maxReadRequestQueries = 100
 
 	// defaultReadStepMs is the query step used when Hints are absent
 	defaultReadStepMs = 60000
@@ -66,6 +72,39 @@ func NewReadHandler(cfg *config.Config) *ReadHandler {
 	return h
 }
 
+const (
+	// readDeadlineMargin is subtracted from the server write timeout when
+	// deriving the per-request deadline: the deadline must expire while the
+	// write deadline is still ahead, so the handler's own answer (503 for a
+	// full concurrency pool, 500/503 for a fetch error) can still reach the
+	// client instead of only a bare connection close.
+	readDeadlineMargin = 5 * time.Second
+
+	// readDeadlineMin is the sane minimum for the per-request deadline; the
+	// production write timeout is always at least 30s
+	// (config.Config.RequestTimeout), so this floor only guards pathological
+	// configurations.
+	readDeadlineMin = 1 * time.Second
+)
+
+// requestDeadline derives the per-request deadline from the server write
+// timeout: a margin ahead of the write deadline, floored at readDeadlineMin.
+func requestDeadline(writeTimeout time.Duration) time.Duration {
+	if d := writeTimeout - readDeadlineMargin; d >= readDeadlineMin {
+		return d
+	}
+
+	return readDeadlineMin
+}
+
+// readRequestTimeout is the deadline for a single remote_read request, across
+// all of its queries: the server write timeout minus readDeadlineMargin, so
+// the handler's own error answer still fits into the write window. It is an
+// indirection so unit tests can shorten it.
+var readRequestTimeout = func(c *config.Config) time.Duration {
+	return requestDeadline(c.RequestTimeout())
+}
+
 // ServeHTTP implements http.Handler.
 func (h *ReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -96,27 +135,55 @@ func (h *ReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// when the limit is full, wait until the request context is done
-	if h.sem != nil {
-		select {
-		case h.sem <- struct{}{}:
-			defer func() { <-h.sem }()
-		case <-r.Context().Done():
-			status = http.StatusServiceUnavailable
-			http.Error(w, errConcurrencyFull.Error(), status)
-			return
-		}
+	// a single upload must not turn into an unbounded number of ClickHouse
+	// queries: the byte caps do not count messages
+	if len(req.Queries) > maxReadRequestQueries {
+		status = http.StatusBadRequest
+		err = fmt.Errorf("%w: too many queries", errBadRequest)
+		http.Error(w, err.Error(), status)
+		return
 	}
+
+	// bound the whole request, so nothing upstream of the client disconnect
+	// (a stalled query, a long query list) holds its concurrency slot or
+	// ClickHouse capacity indefinitely; the deadline expires readDeadlineMargin
+	// before the server write timeout, so this handler's own answer still fits
+	// into the write window
+	ctx, cancel := context.WithTimeout(r.Context(), readRequestTimeout(h.cfg))
+	defer cancel()
 
 	resp := &prompb.ReadResponse{
 		Results: make([]*prompb.QueryResult, 0, len(req.Queries)),
 	}
 
 	for _, q := range req.Queries {
-		timeseries, err := h.fetch(r.Context(), q)
+		// take the slot per query and give it right back, so a long request
+		// cannot monopolise the pool for its whole run; the wait honours the
+		// request deadline, not just a client disconnect
+		if h.sem != nil {
+			select {
+			case h.sem <- struct{}{}:
+			case <-ctx.Done():
+				status = http.StatusServiceUnavailable
+				http.Error(w, errConcurrencyFull.Error(), status)
+				return
+			}
+		}
+
+		// release the slot from a defer inside a per-query closure: if fetch
+		// panics, the panic unwinds through this defer first, so the slot can
+		// never leak (net/http recovers the panic per connection, but a leaked
+		// slot would starve every later request until restart)
+		timeseries, err := func() ([]*prompb.TimeSeries, error) {
+			if h.sem != nil {
+				defer func() { <-h.sem }()
+			}
+
+			return h.fetch(ctx, q)
+		}()
+
 		if err != nil {
-			status = errorStatus(err)
-			http.Error(w, err.Error(), status)
+			status = writeErrorResponse(w, err)
 			return
 		}
 
@@ -169,7 +236,7 @@ func (h *ReadHandler) decodeRequest(r *http.Request) (*prompb.ReadRequest, error
 }
 
 // errConcurrencyFull is reported when the concurrency limit is full and the
-// request context is done while waiting for a slot
+// request deadline is reached while waiting for a slot
 var errConcurrencyFull = errors.New("too many concurrent requests, context done")
 
 // errorStatus maps an internal error to an HTTP status code:
@@ -194,4 +261,34 @@ func errorStatus(err error) int {
 	}
 
 	return http.StatusInternalServerError
+}
+
+// writeErrorResponse answers err and returns its HTTP status. ClickHouse
+// storage errors (and their wrapped forms, e.g. "prepareData failed: ...")
+// go through clickhouse.HandleError, the single gate that turns storage
+// errors into answers with generic messages -- an upstream body (table
+// names, query text, internal addresses, reverse-proxy error pages) must
+// never reach the client. The handler's own request errors (errTooLarge,
+// errBadRequest, ...) and context/limiter errors keep their errorStatus
+// mapping and their short, safe text.
+func writeErrorResponse(w http.ResponseWriter, err error) int {
+	var (
+		errWithDescr *clickhouse.ErrWithDescr
+		errWithCode  errs.ErrorWithCode
+	)
+
+	switch {
+	case errors.As(err, &errWithDescr):
+		// pass the storage error itself: HandleError type-asserts at the top level
+		status, _ := clickhouse.HandleError(w, errWithDescr)
+		return status
+	case errors.As(err, &errWithCode):
+		status, _ := clickhouse.HandleError(w, errs.NewErrorWithCode(errWithCode.Error(), errWithCode.Code))
+		return status
+	}
+
+	status := errorStatus(err)
+	http.Error(w, err.Error(), status)
+
+	return status
 }

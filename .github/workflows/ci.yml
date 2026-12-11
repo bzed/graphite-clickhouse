@@ -158,6 +158,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CGO_ENABLED: 0
+      # non-secret gate: the token value itself is exposed to the push step only
+      PACKAGECLOUD_TOKEN_SET: ${{ secrets.PACKAGECLOUD_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -178,7 +180,7 @@ jobs:
           cat sha256sum
 
       - name: Push packages to the autobuilds repo
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && env.PACKAGECLOUD_TOKEN_SET == 'true'
         run: make DEVEL=1 packagecloud-autobuilds
         env:
           PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}

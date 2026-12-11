@@ -60,8 +60,12 @@ func (m *MultiTarget) checkMetricsLimitExceeded(num int) error {
 	}
 
 	for _, t := range *m {
-		if num < t.AM.Len() {
-			return errs.NewErrorWithCode(fmt.Sprintf("metrics limit exceeded: %d < %d", num, t.AM.Len()), http.StatusForbidden)
+		if num < len(t.List) {
+			return errs.NewErrorWithCode(fmt.Sprintf("targets limit exceeded: %d < %d", num, len(t.List)), http.StatusForbidden)
+		}
+
+		if n := t.AM.Size(); num < n {
+			return errs.NewErrorWithCode(fmt.Sprintf("metrics limit exceeded: %d < %d", num, n), http.StatusForbidden)
 		}
 	}
 
@@ -152,9 +156,8 @@ func GetQueryParam(username string, cfg *config.Config, m *MultiTarget) (*config
 // Fetch fetches the parsed ClickHouse data returns CHResponses
 func (m *MultiTarget) Fetch(ctx context.Context, cfg *config.Config, chContext string, qlimiter limiter.ServerLimiter, queueDuration *time.Duration) (CHResponses, error) {
 	var (
-		lock    sync.RWMutex
-		wg      sync.WaitGroup
-		entered int
+		lock sync.RWMutex
+		wg   sync.WaitGroup
 	)
 
 	logger := scope.Logger(ctx)
@@ -163,20 +166,31 @@ func (m *MultiTarget) Fetch(ctx context.Context, cfg *config.Config, chContext s
 
 	err := m.checkMetricsLimitExceeded(cfg.Common.MaxMetricsPerTarget)
 	if err != nil {
-		logger.Error("data fetch", zap.Error(err))
+		// client-caused rejection (403): warn, not error
+		logger.Warn("data fetch", zap.Error(err))
 		return nil, err
 	}
 
 	dataTimeout := getDataTimeout(cfg, m)
 
 	ctxTimeout, cancel := context.WithTimeout(ctx, dataTimeout)
-	defer func() {
-		for i := 0; i < entered; i++ {
-			qlimiter.Leave(ctxTimeout, "render")
+	defer cancel()
+
+	if qlimiter.Enabled() {
+		// one slot for the whole data phase: accounting is per request,
+		// never per timeframe, so a request with more timeframes than the
+		// pool capacity can not occupy the whole pool and then wait on
+		// itself for the slots it holds
+		start := time.Now()
+		err = qlimiter.Enter(ctxTimeout, "render")
+		*queueDuration += time.Since(start)
+
+		if err != nil {
+			return EmptyResponse(), err
 		}
 
-		cancel()
-	}()
+		defer qlimiter.Leave(ctxTimeout, "render")
+	}
 
 	errors := make([]error, 0, len(*m))
 	query := newQuery(cfg, len(*m))
@@ -203,29 +217,26 @@ func (m *MultiTarget) Fetch(ctx context.Context, cfg *config.Config, chContext s
 			return EmptyResponse(), err
 		}
 
-		if qlimiter.Enabled() {
-			start := time.Now()
-			err = qlimiter.Enter(ctxTimeout, "render")
-			*queueDuration += time.Since(start)
-
-			if err != nil {
-				// status = http.StatusServiceUnavailable
-				// queueFail = true
-				// http.Error(w, err.Error(), status)
-				lock.Lock()
-				errors = append(errors, err)
-				lock.Unlock()
-
-				break
-			}
-
-			entered++
-		}
-
 		wg.Add(1)
 
 		go func(cond *conditions) {
 			defer wg.Done()
+
+			// never let a panicking render worker kill the whole process:
+			// degrade this request into a 500 error instead
+			defer func() {
+				if rec := recover(); rec != nil {
+					logger.Error(
+						"panic in render worker",
+						zap.Any("reason", rec),
+						zap.Stack("stack"),
+					)
+
+					lock.Lock()
+					errors = append(errors, errs.NewErrorWithCode("internal render error", http.StatusInternalServerError))
+					lock.Unlock()
+				}
+			}()
 
 			err := query.getDataPoints(ctxTimeout, cond)
 			if err != nil {

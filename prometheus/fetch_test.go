@@ -223,3 +223,69 @@ func TestFetchClickHouseEmptyIndex(t *testing.T) {
 	default:
 	}
 }
+
+// TestRemoteReadReleasesFinderSlotBeforeFetch runs fetchClickHouse against a
+// capacity-1 query limiter: the finder stage must release the slot before
+// MultiTarget.Fetch takes its own slot of the same pool. Holding the finder
+// slot across the data stage makes the request block on the slot it already
+// holds and fail with limiter.ErrTimeout after DataTimeout.
+func TestRemoteReadReleasesFinderSlotBeforeFetch(t *testing.T) {
+	var mockBody bytes.Buffer
+	mockBody.Write(aggregatedRow("up?job=a", []uint32{1669714200}, []float64{1.5}))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := chQuery(r)
+
+		switch {
+		case strings.Contains(query, "SELECT Path FROM"): // tagged lookup
+			w.Write([]byte("up?job=a\n"))
+		case strings.Contains(query, "anyResample"): // aggregated data query
+			w.Write(mockBody.Bytes())
+		default:
+			http.Error(w, "unexpected query: "+query, http.StatusBadGateway)
+		}
+	}))
+	defer srv.Close()
+
+	rollupRules, err := rollup.NewDefault(0, "avg")
+	require.NoError(t, err)
+
+	cfg := &config.Config{
+		ClickHouse: config.ClickHouse{
+			URL:                  srv.URL,
+			TaggedTable:          "graphite_tagged",
+			TaggedAutocompleDays: 4,
+			IndexTimeout:         10 * time.Second,
+			ConnectTimeout:       time.Second,
+			DataTimeout:          300 * time.Millisecond,
+			InternalAggregation:  true,
+			MaxDataPoints:        1048576,
+			QueryParams: []config.QueryParam{{
+				URL:         srv.URL,
+				DataTimeout: 300 * time.Millisecond,
+				Limiter:     limiter.NewLimiter(1, false, "render", "slot_test"),
+			}},
+		},
+		DataTable: []config.DataTable{{
+			Table:        "graphite_data",
+			ContextMap:   map[string]bool{"graphite": true, "prometheus": true},
+			Rollup:       rollupRules,
+			QueryMetrics: metrics.InitQueryMetrics("prometheus_fetch_slot_test", nil),
+		}},
+	}
+
+	h := NewReadHandler(cfg)
+
+	q := &prompb.Query{
+		StartTimestampMs: 1669710000000,
+		EndTimestampMs:   1669720000000,
+		Matchers: []*prompb.LabelMatcher{
+			{Type: prompb.LabelMatcher_EQ, Name: "__name__", Value: "up"},
+		},
+		Hints: &prompb.ReadHints{StepMs: 60000},
+	}
+
+	series, err := h.fetchClickHouse(context.Background(), q)
+	require.NoError(t, err, "finder slot must be released before the data stage takes one")
+	assert.Len(t, series, 1)
+}

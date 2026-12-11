@@ -3,6 +3,7 @@ package autocomplete
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -18,6 +19,7 @@ import (
 	"github.com/lomik/graphite-clickhouse/finder"
 	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
 	"github.com/lomik/graphite-clickhouse/helper/date"
+	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/lomik/graphite-clickhouse/helper/utils"
 	"github.com/lomik/graphite-clickhouse/logs"
 	"github.com/lomik/graphite-clickhouse/metrics"
@@ -139,6 +141,19 @@ func (h *Handler) requestExpr(r *http.Request, tcq *finder.TagCountQuerier, from
 	return wr, pw, usedTags, nil
 }
 
+// keyField writes one request field into the cache key in an unambiguous,
+// length-prefixed form: ";name=<len>:<value>". The explicit length makes the
+// encoding injective: no value, whatever it contains, can imitate the
+// boundary of another field, so distinct requests never share a key.
+func keyField(sb *stringutils.Builder, name, value string) {
+	sb.WriteByte(';')
+	sb.WriteString(name)
+	sb.WriteByte('=')
+	sb.WriteInt(int64(len(value)), 10)
+	sb.WriteByte(':')
+	sb.WriteString(value)
+}
+
 func taggedKey(typ string, truncateSec int32, fromDate, untilDate string, tag string, exprs []string, tagPrefix string, limit int) (string, string) {
 	ts := utils.TimestampTruncate(timeNow().Unix(), time.Duration(truncateSec)*time.Second)
 
@@ -154,19 +169,15 @@ func taggedKey(typ string, truncateSec int32, fromDate, untilDate string, tag st
 	tagStart := sb.Len()
 
 	if tagPrefix != "" {
-		sb.WriteString(";tagPrefix=")
-		sb.WriteString(tagPrefix)
+		keyField(&sb, "tagPrefix", tagPrefix)
 	}
 
 	if tag != "" {
-		sb.WriteString(";tag=")
-		sb.WriteString(tag)
+		keyField(&sb, "tag", tag)
 	}
 
 	for _, expr := range exprs {
-		sb.WriteString(";expr='")
-		sb.WriteString(strings.Replace(expr, " = ", "=", 1))
-		sb.WriteByte('\'')
+		keyField(&sb, "expr", expr)
 	}
 
 	exprEnd := sb.Len()
@@ -193,19 +204,15 @@ func taggedValuesKey(typ string, truncateSec int32, fromDate, untilDate string, 
 	tagStart := sb.Len()
 
 	if valuePrefix != "" {
-		sb.WriteString(";valuePrefix=")
-		sb.WriteString(valuePrefix)
+		keyField(&sb, "valuePrefix", valuePrefix)
 	}
 
 	if tag != "" {
-		sb.WriteString(";tag=")
-		sb.WriteString(tag)
+		keyField(&sb, "tag", tag)
 	}
 
 	for _, expr := range exprs {
-		sb.WriteString(";expr='")
-		sb.WriteString(strings.Replace(expr, " = ", "=", 1))
-		sb.WriteByte('\'')
+		keyField(&sb, "expr", expr)
 	}
 
 	exprEnd := sb.Len()
@@ -228,6 +235,33 @@ func taggedValuesKey(typ string, truncateSec int32, fromDate, untilDate string, 
 // 	query = append(query, "limit="+strconv.Itoa(limit))
 // 	return query
 // }
+
+// writeExprError answers a requestExpr failure and returns its HTTP status.
+// ClickHouse storage errors (their technical type carries the upstream
+// response body) go through clickhouse.HandleError, which answers with a
+// generic message -- the upstream body must never reach the client. The
+// client's own expression syntax errors keep a 400 with their safe text.
+func writeExprError(w http.ResponseWriter, err error) int {
+	var (
+		errWithDescr *clickhouse.ErrWithDescr
+		errWithCode  errs.ErrorWithCode
+	)
+
+	switch {
+	case errors.As(err, &errWithDescr):
+		// pass the storage error itself: HandleError type-asserts at the top level
+		status, _ := clickhouse.HandleError(w, errWithDescr)
+		return status
+	case errors.As(err, &errWithCode):
+		status, _ := clickhouse.HandleError(w, errs.NewErrorWithCode(errWithCode.Error(), errWithCode.Code))
+		return status
+	}
+
+	status := http.StatusBadRequest
+	http.Error(w, err.Error(), status)
+
+	return status
+}
 
 func (h *Handler) ServeTags(w http.ResponseWriter, r *http.Request) {
 	start := timeNow()
@@ -261,8 +295,9 @@ func (h *Handler) ServeTags(w http.ResponseWriter, r *http.Request) {
 				zap.Stack("stack"),
 			)
 
-			answer := fmt.Sprintf("%v\nStack trace: %v", rec, zap.Stack("").String)
-			http.Error(w, answer, status)
+			// the panic value and the stack stay in the log above; the
+			// client only gets a generic message
+			http.Error(w, "internal error", status)
 		}
 
 		d := time.Since(start)
@@ -338,8 +373,7 @@ func (h *Handler) ServeTags(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err != nil {
-		status = http.StatusBadRequest
-		http.Error(w, err.Error(), status)
+		status = writeExprError(w, err)
 
 		return
 	}
@@ -514,6 +548,27 @@ func (h *Handler) ServeTags(w http.ResponseWriter, r *http.Request) {
 // 	return query
 // }
 
+// dropBlacklisted removes rows the operator deny list ([common]
+// target-blacklist) rejects. Applied to metric paths only (the values of the
+// name tag); plain tag names are not paths and are left alone.
+func (h *Handler) dropBlacklisted(rows []string) []string {
+	if len(h.config.Common.Blacklist) == 0 || len(rows) == 0 {
+		return rows
+	}
+
+	res := make([]string, 0, len(rows))
+
+	for i := range rows {
+		if finder.Blacklisted(h.config.Common.Blacklist, []byte(rows[i])) {
+			continue
+		}
+
+		res = append(res, rows[i])
+	}
+
+	return res
+}
+
 func (h *Handler) ServeValues(w http.ResponseWriter, r *http.Request) {
 	start := timeNow()
 	status := http.StatusOK
@@ -546,8 +601,9 @@ func (h *Handler) ServeValues(w http.ResponseWriter, r *http.Request) {
 				zap.Stack("stack"),
 			)
 
-			answer := fmt.Sprintf("%v\nStack trace: %v", rec, zap.Stack("").String)
-			http.Error(w, answer, status)
+			// the panic value and the stack stay in the log above; the
+			// client only gets a generic message
+			http.Error(w, "internal error", status)
 		}
 
 		d := time.Since(start)
@@ -630,8 +686,7 @@ func (h *Handler) ServeValues(w http.ResponseWriter, r *http.Request) {
 
 			return
 		} else if err != nil {
-			status = http.StatusBadRequest
-			http.Error(w, err.Error(), status)
+			status = writeExprError(w, err)
 
 			return
 		}
@@ -725,6 +780,12 @@ func (h *Handler) ServeValues(w http.ResponseWriter, r *http.Request) {
 		rows = strings.Split(stringutils.UnsafeString(body), "\n")
 		if len(rows) > 0 && rows[len(rows)-1] == "" {
 			rows = rows[:len(rows)-1]
+		}
+
+		// the values of the name tag are metric paths, so the deny list
+		// applies to them; values of other tags are not paths
+		if tag == "__name__" {
+			rows = h.dropBlacklisted(rows)
 		}
 
 		metricsCount = int64(len(rows))

@@ -32,6 +32,7 @@ require (
 require (
 	github.com/ansel1/merry v1.8.1 // indirect
 	github.com/ansel1/merry/v2 v2.2.2 // indirect
+	github.com/aristanetworks/gomap v0.0.0-20230726210543-f4e41046dced // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/lomik/stop v0.0.0-20161127103810-188e98d969bd // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
@@ -41,12 +42,19 @@ require (
 	github.com/stretchr/objx v0.5.3 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
 	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
 // pin the e2e carbon-clickhouse build to the bzed fork (see tests/carbon-clickhouse.ref)
 replace github.com/lomik/carbon-clickhouse => github.com/bzed/carbon-clickhouse v0.3.2-0.20261209233121-1dc838cdfa9c
+
+// use the maintained og-rek decoder: lomik/og-rek (2017) trusts the 4-byte declared
+// length in BINSTRING/BINUNICODE frames and allocates it before reading the payload,
+// so a malicious carbonlink reply can force an arbitrary (multi-GiB) allocation and
+// a fatal OOM. kisielk/og-rek v1.3.0 caps the preallocation and fails on short input.
+replace github.com/lomik/og-rek => github.com/kisielk/og-rek v1.3.0
 
 // Exclude grpc v1.30.0 because of breaking changes. See #7621.
 exclude (

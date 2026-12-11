@@ -123,12 +123,39 @@ TableLoop:
 		tt.pointsTable = t.Table
 		tt.isReverse = t.Reverse
 		tt.rollupUseReverted = t.RollupUseReverted
-		tt.rollupRules = t.Rollup.Rules()
+
+		rules := t.Rollup.Rules()
+		if rules == nil {
+			// rules were never loaded (e.g. rollup-conf=auto while ClickHouse is
+			// unavailable); fall back to compiled-in defaults instead of leaving
+			// a nil *rollup.Rules to be dereferenced by render workers
+			def, err := rollup.NewDefault(t.RollupDefaultPrecision, t.RollupDefaultFunction)
+			if err != nil {
+				return err
+			}
+
+			rules = def.Rules()
+		}
+		tt.rollupRules = rules
+
 		tt.queryMetrics = t.QueryMetrics
 		return nil
 	}
 
-	return fmt.Errorf("data tables is not specified for %v", tt.List[0])
+	return fmt.Errorf("data tables is not specified for context %q with interval %ds%s",
+		context, tf.Until-tf.From, targetsSuffix(tt.List),
+	)
+}
+
+// targetsSuffix appends the first and last queried target to error messages
+// for long target lists; short or empty lists add nothing (and must never be
+// indexed).
+func targetsSuffix(list []string) string {
+	if len(list) < 4 {
+		return ""
+	}
+
+	return fmt.Sprintf(" with targets: first: %q, last: %q", list[0], list[len(list)-1])
 }
 
 func (tt *Targets) GetRequestedAggregation(target string) (string, error) {

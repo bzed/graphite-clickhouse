@@ -9,6 +9,13 @@ import (
 	"github.com/lomik/graphite-clickhouse/config"
 )
 
+const (
+	// httpReadTimeout bounds the time to read the whole request body. The
+	// value must match the main server's httpReadTimeout (package main),
+	// which cannot be imported here without an import cycle.
+	httpReadTimeout = 1 * time.Minute
+)
+
 // run builds the remote_read server, binds cfg.Prometheus.Listen
 // synchronously and starts serving in the background. It returns the bound
 // address and the server so tests can talk to it and shut it down.
@@ -19,7 +26,12 @@ func run(cfg *config.Config) (net.Addr, *http.Server, error) {
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
+		ReadTimeout:       httpReadTimeout,
+		// the whole exchange is bounded by the same budget as the main
+		// server: 2x index timeout (finder queue wait + find queries) +
+		// largest data timeout + 30s margin
+		WriteTimeout: cfg.RequestTimeout(),
+		IdleTimeout:  2 * time.Minute,
 	}
 
 	l, err := net.Listen("tcp", cfg.Prometheus.Listen)

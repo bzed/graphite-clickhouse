@@ -15,6 +15,7 @@ import (
 	"github.com/lomik/graphite-clickhouse/config"
 	"github.com/lomik/graphite-clickhouse/finder"
 	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
+	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/lomik/graphite-clickhouse/helper/utils"
 	"github.com/lomik/graphite-clickhouse/limiter"
 	"github.com/lomik/graphite-clickhouse/logs"
@@ -144,23 +145,29 @@ func (h *Handler) finderCached(ts time.Time, fetchRequests data.MultiTarget, log
 // try to fetch finder queries
 func (h *Handler) finder(fetchRequests data.MultiTarget, ctx context.Context, logger *zap.Logger, qlimiter limiter.ServerLimiter, metricsLen *int, queueDuration *time.Duration, useCache bool) (maxDuration int64, err error) {
 	var (
-		wg       sync.WaitGroup
-		lock     sync.RWMutex
-		entered  int
-		limitCtx context.Context
-		cancel   context.CancelFunc
+		wg   sync.WaitGroup
+		lock sync.RWMutex
 	)
 
 	if qlimiter.Enabled() {
-		// no reason wait longer than index-timeout
-		limitCtx, cancel = context.WithTimeout(ctx, h.config.ClickHouse.IndexTimeout)
-		defer func() {
-			for i := 0; i < entered; i++ {
-				qlimiter.Leave(limitCtx, "render")
-			}
+		// one slot for the whole finder phase: accounting is per request,
+		// never per target, so a request with more targets than the pool
+		// capacity can not occupy the whole pool and then wait on itself
+		// for the slots it holds
 
-			defer cancel()
-		}()
+		// no reason wait longer than index-timeout
+		limitCtx, cancel := context.WithTimeout(ctx, h.config.ClickHouse.IndexTimeout)
+		defer cancel()
+
+		start := time.Now()
+		err = qlimiter.Enter(limitCtx, "render")
+		*queueDuration += time.Since(start)
+
+		if err != nil {
+			return 0, err
+		}
+
+		defer qlimiter.Leave(limitCtx, "render")
 	}
 
 	errors := make([]error, 0, len(fetchRequests))
@@ -176,26 +183,26 @@ func (h *Handler) finder(fetchRequests data.MultiTarget, ctx context.Context, lo
 				continue
 			}
 
-			if qlimiter.Enabled() {
-				start := time.Now()
-				err = qlimiter.Enter(limitCtx, "render")
-				*queueDuration += time.Since(start)
-
-				if err != nil {
-					lock.Lock()
-					errors = append(errors, err)
-					lock.Unlock()
-
-					break
-				}
-
-				entered++
-			}
-
 			wg.Add(1)
 
 			go func(tf data.TimeFrame, target string, targets *data.Targets, n int) {
 				defer wg.Done()
+
+				// never let a panicking finder goroutine kill the whole
+				// process: degrade this request into a 500 error instead
+				defer func() {
+					if rec := recover(); rec != nil {
+						logger.Error(
+							"panic in finder",
+							zap.Any("reason", rec),
+							zap.Stack("stack"),
+						)
+
+						lock.Lock()
+						errors = append(errors, errs.NewErrorWithCode("internal finder error", http.StatusInternalServerError))
+						lock.Unlock()
+					}
+				}()
 
 				var fndResult finder.Result
 
@@ -231,9 +238,9 @@ func (h *Handler) finder(fetchRequests data.MultiTarget, ctx context.Context, lo
 
 				lock.Lock()
 				rows := targets.AM.Len()
+				*metricsLen += rows
 				lock.Unlock()
 
-				*metricsLen += rows
 				metrics.SendQueryReadByTable(tf.From, tf.Until, d, int64(rows), fndResult.Stats(), false)
 			}(tf, expr, targets, i)
 		}
@@ -284,8 +291,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				zap.Stack("stack"),
 			)
 
-			answer := fmt.Sprintf("%v\nStack trace: %v", rec, zap.Stack("").String)
-			http.Error(w, answer, status)
+			// the panic value and the stack stay in the log above; the
+			// client only gets a generic message
+			http.Error(w, "internal error", status)
 		}
 
 		end := time.Now()
@@ -317,13 +325,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for tf, targets := range fetchRequests {
 		if tf.From >= tf.Until {
 			// wrong duration
-			if err != nil {
-				status, _ = clickhouse.HandleError(w, clickhouse.ErrInvalidTimeRange)
-				return
-			}
+			status, _ = clickhouse.HandleError(w, clickhouse.ErrInvalidTimeRange)
+
+			return
 		}
 
 		targetsLen += len(targets.List)
+	}
+
+	// bound the number of client-supplied targets before the finder issues
+	// one ClickHouse query per Targets.List entry
+	if maxTargets := h.config.Common.MaxTargetsPerRequest; maxTargets > 0 && targetsLen > maxTargets {
+		status = http.StatusBadRequest
+
+		// client-caused rejection: warn, not error
+		logger.Warn("too many targets in request", zap.Int("limit", maxTargets), zap.Int("targets", targetsLen))
+		http.Error(w, fmt.Sprintf("too many targets in request: %d > %d", targetsLen, maxTargets), status)
+
+		return
 	}
 
 	luser, qlimiter = data.GetQueryLimiter(username, h.config, &fetchRequests)

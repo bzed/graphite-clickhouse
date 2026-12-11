@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -48,6 +49,71 @@ func testResponce(t *testing.T, step int, h *Handler, tt *testStruct, wantCached
 
 		assert.Equalf(t, tt.want, s, "Step %d", step)
 	}
+}
+
+func TestTaggedKeyInjective(t *testing.T) {
+	timeNow = func() time.Time {
+		return time.Unix(1669714247, 0)
+	}
+	defer func() { timeNow = time.Now }()
+
+	const (
+		truncateSec = int32(300)
+		fromDate    = "2024-05-01"
+		untilDate   = "2024-05-08"
+	)
+
+	// A request asking for tagPrefix "ho" filtered by expr may share the
+	// serialized bytes of a request whose tagPrefix embeds that same
+	// serialization. Distinct requests must never collide on one key.
+	k1, _ := taggedKey("tags;", truncateSec, fromDate, untilDate, "", []string{"name=~foo.*"}, "ho", 10000)
+	k2, _ := taggedKey("tags;", truncateSec, fromDate, untilDate, "", nil, "ho;expr='name=~foo.*'", 10000)
+	assert.NotEqual(t, k1, k2)
+
+	// The same trick against valuePrefix. The tag field must stay empty so
+	// that, under the old unescaped concatenation, nothing sits between the
+	// valuePrefix and expr fields -- the pair below collides on the very key
+	// bytes the pre-length-prefix encoding produced.
+	v1, _ := taggedValuesKey("values;", truncateSec, fromDate, untilDate, "", []string{"name=~foo.*"}, "ho", 10000)
+	v2, _ := taggedValuesKey("values;", truncateSec, fromDate, untilDate, "", nil, "ho;expr='name=~foo.*'", 10000)
+	assert.NotEqual(t, v1, v2)
+
+	// The same trick against the tag itself
+	k3, _ := taggedKey("tags;", truncateSec, fromDate, untilDate, "dc=a", []string{"host=b"}, "", 100)
+	k4, _ := taggedKey("tags;", truncateSec, fromDate, untilDate, "dc=a;expr='host=b'", nil, "", 100)
+	assert.NotEqual(t, k3, k4)
+
+	v3, _ := taggedValuesKey("values;", truncateSec, fromDate, untilDate, "dc=a", []string{"host=b"}, "", 100)
+	v4, _ := taggedValuesKey("values;", truncateSec, fromDate, untilDate, "dc=a;expr='host=b'", nil, "", 100)
+	assert.NotEqual(t, v3, v4)
+
+	// An expr value may not swallow the tail of the key
+	e1, _ := taggedKey("tags;", truncateSec, fromDate, untilDate, "", []string{"a=b';ts=0;"}, "", 100)
+	e2, _ := taggedKey("tags;", truncateSec, fromDate, untilDate, "", nil, "", 100)
+	assert.NotEqual(t, e1, e2)
+}
+
+func TestTaggedKeyStable(t *testing.T) {
+	timeNow = func() time.Time {
+		return time.Unix(1669714247, 0)
+	}
+	defer func() { timeNow = time.Now }()
+
+	const truncateSec = int32(300)
+
+	k1, t1 := taggedKey("tags;", truncateSec, "2024-05-01", "2024-05-08", "dc", []string{"a=b", "c=d"}, "ho", 10000)
+	k2, t2 := taggedKey("tags;", truncateSec, "2024-05-01", "2024-05-08", "dc", []string{"a=b", "c=d"}, "ho", 10000)
+
+	assert.Equal(t, k1, k2)
+	assert.Equal(t, t1, t2)
+	assert.NotEmpty(t, k1)
+
+	v1, vt1 := taggedValuesKey("values;", truncateSec, "2024-05-01", "2024-05-08", "dc", []string{"a=b", "c=d"}, "ho", 10000)
+	v2, vt2 := taggedValuesKey("values;", truncateSec, "2024-05-01", "2024-05-08", "dc", []string{"a=b", "c=d"}, "ho", 10000)
+
+	assert.Equal(t, v1, v2)
+	assert.Equal(t, vt1, vt2)
+	assert.NotEmpty(t, v1)
 }
 
 func TestHandler_ServeTags(t *testing.T) {
@@ -897,4 +963,104 @@ func TestHandler_ServeValuesWithMixedOperators(t *testing.T) {
 
 	testResponce(t, 0, h, &test, "")
 	assert.Equal(t, uint64(2), srv.Queries()) // Cost query only for equality terms
+}
+
+func TestAutocompleteValuesSkipBlacklisted(t *testing.T) {
+	timeNow = func() time.Time {
+		return time.Unix(1669714247, 0)
+	}
+
+	metrics.DisableMetrics()
+
+	srv := chtest.NewTestServer()
+	defer srv.Close()
+
+	cfg, _ := config.DefaultConfig()
+	cfg.ClickHouse.URL = srv.URL
+	cfg.ClickHouse.TaggedTable = "graphite_tagged"
+	cfg.Common.Blacklist = []*regexp.Regexp{regexp.MustCompile(`^secret\.`)}
+
+	h := NewValues(cfg)
+
+	now := timeNow()
+	fromDate, untilDate := dateString(h.config.ClickHouse.TaggedAutocompleDays, now)
+
+	// tag=name is rewritten to __name__, its values are metric paths
+	srv.AddResponce(
+		`SELECT substr(Tag1, 10) AS value FROM graphite_tagged  WHERE `+
+			`(Tag1 LIKE '\\_\\_name\\_\\_=%') AND (Date >= '`+fromDate+`' AND Date <= '`+untilDate+`') GROUP BY value ORDER BY value LIMIT 10000`,
+		&chtest.TestResponse{
+			Body: []byte("secret.cpu\npublic.cpu\na.secret.b\n"),
+		})
+
+	test := testStruct{
+		request:  NewRequest("GET", srv.URL+"/tags/autoComplete/values?tag=name&limit=10000", nil),
+		wantCode: http.StatusOK,
+		want:     `["public.cpu","a.secret.b"]`,
+	}
+
+	testResponce(t, 0, h, &test, "")
+}
+
+// TestAutocompleteSanitizesClickHouseErrors proves the tags and values
+// endpoints do not echo the ClickHouse error body when the tags-cost lookup
+// (requestExpr) fails: the answer is the sanitized clickhouse.HandleError one.
+func TestAutocompleteSanitizesClickHouseErrors(t *testing.T) {
+	timeNow = func() time.Time {
+		return time.Unix(1669714247, 0)
+	}
+	t.Cleanup(func() {
+		timeNow = time.Now
+	})
+
+	metrics.DisableMetrics()
+
+	const chBody = "Code: 60. DB::Exception: Table default.graphite_tagged doesn't exist (UNKNOWN_TABLE)"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(chBody))
+	}))
+	defer srv.Close()
+
+	cfg, err := config.DefaultConfig()
+	if err != nil {
+		t.Fatalf("failed to create default config: %v", err)
+	}
+	cfg.ClickHouse.URL = srv.URL
+	cfg.ClickHouse.TaggedTable = "graphite_tagged"
+	// with a tags-cost table, two equality terms make requestExpr query
+	// ClickHouse before the main query, so its error takes the leak path
+	cfg.ClickHouse.TagsCountTable = "tag1_count_per_day"
+
+	tests := []struct {
+		name string
+		h    *Handler
+		url  string
+	}{
+		{
+			name: "tags",
+			h:    NewTags(cfg),
+			url:  "/tags/autoComplete/tags?expr=environment%3Dproduction&expr=project%3Dweb",
+		},
+		{
+			name: "values",
+			h:    NewValues(cfg),
+			url:  "/tags/autoComplete/values?tag=host&expr=environment%3Dproduction&expr=project%3Dweb",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			tt.h.ServeHTTP(w, NewRequest("GET", srv.URL+tt.url, nil))
+
+			body := w.Body.String()
+			assert.NotContains(t, body, "DB::Exception")
+			assert.NotContains(t, body, "doesn't exist")
+			// a missing default table maps to 503 "Storage default tables damaged"
+			assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+			assert.Contains(t, body, "Storage default tables damaged")
+		})
+	}
 }

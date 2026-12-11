@@ -2,9 +2,13 @@ package where
 
 import (
 	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 
+	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGlobExpandSimple(t *testing.T) {
@@ -34,6 +38,91 @@ func TestGlobExpandSimple(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.want, got, "Expand() result")
+		})
+	}
+}
+
+func TestGlobExpandSimpleCap(t *testing.T) {
+	// 10 brace groups expand to 2^10 = 1024 values: exactly at the
+	// cap, the expansion must still succeed
+	t.Run("at cap", func(t *testing.T) {
+		var got []string
+		err := GlobExpandSimple(strings.Repeat("{a,b}", 10), "", &got)
+		assert.NoError(t, err)
+		assert.Equal(t, 1024, len(got))
+	})
+
+	// 11 brace groups would expand to 2^11 = 2048 values: over the cap
+	// the expansion must fail with HTTP 400 instead of exhausting memory
+	t.Run("over cap", func(t *testing.T) {
+		var got []string
+		err := GlobExpandSimple(strings.Repeat("{a,b}", 11), "", &got)
+		require.Error(t, err)
+		assert.LessOrEqual(t, len(got), 1024)
+
+		var coded errs.ErrorWithCode
+		require.ErrorAs(t, err, &coded)
+		assert.Equal(t, http.StatusBadRequest, coded.Code)
+		// the message must track the constant, not a hardcoded number
+		assert.EqualError(t, err, fmt.Sprintf("glob expands to more than %d values", MaxGlobExpansion))
+	})
+}
+
+// TestLikeEscapeLayerOrder pins the escaping layers of likeEscape: the LIKE
+// layer (escape \, _ and % with a backslash) is applied FIRST, then the
+// string-literal escape. With the layers the other way round, metacharacter
+// inputs like `\_` lose their LIKE escape and over-match by one character.
+func TestLikeEscapeLayerOrder(t *testing.T) {
+	// Every backslash of the LIKE layer is doubled again by the
+	// string-literal escape, hence the counts below.
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			// LIKE layer \\\_ ; literal layer six backslashes + _
+			name: "backslash-underscore stays literal",
+			in:   `\_`,
+			want: strings.Repeat(`\`, 6) + `_`,
+		},
+		{
+			// LIKE layer \\\% ; literal layer six backslashes + %
+			name: "backslash-percent stays literal",
+			in:   `\%`,
+			want: strings.Repeat(`\`, 6) + `%`,
+		},
+		{
+			// LIKE layer \\ ; literal layer four backslashes
+			name: "lone backslash stays literal",
+			in:   `\`,
+			want: strings.Repeat(`\`, 4),
+		},
+		{
+			name: "underscore stays literal",
+			in:   `_`,
+			want: strings.Repeat(`\`, 2) + `_`,
+		},
+		{
+			name: "percent stays literal",
+			in:   `%`,
+			want: strings.Repeat(`\`, 2) + `%`,
+		},
+		{
+			name: "quote is escaped for the string literal",
+			in:   `'`,
+			want: `\'`,
+		},
+		{
+			name: "plain text is untouched",
+			in:   `abc`,
+			want: `abc`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, likeEscape(tt.in))
 		})
 	}
 }
@@ -93,4 +182,26 @@ func TestMaxWildcardDistance(t *testing.T) {
 		dist := MaxWildcardDistance(test.glob)
 		assert.Equal(t, test.dist, dist, testName)
 	}
+}
+
+func TestQuoteRegexEscapesKey(t *testing.T) {
+	out := quoteRegex("k'||1=1--", "a")
+
+	// the key is rendered as escape(regexp.QuoteMeta(key)): QuoteMeta turns
+	// each '|' into '\|', escape then doubles every backslash and escapes
+	// the SQL quote
+	assert.Equal(t, `'^k\'\\|\\|1=1--=.*a'`, out)
+
+	// exactly the two wrapping quotes are unescaped; the quote coming from
+	// the key is escaped and therefore inert
+	assert.Equal(t, 2, strings.Count(out, "'")-strings.Count(out, `\'`))
+}
+
+func TestMatchEmptyValueEscapesKey(t *testing.T) {
+	out := Match("Tag1", "k'x", "")
+
+	assert.Contains(t, out, `LIKE 'k\'x=%'`)
+
+	// only the two wrapping quotes are unescaped
+	assert.Equal(t, 2, strings.Count(out, "'")-strings.Count(out, `\'`))
 }

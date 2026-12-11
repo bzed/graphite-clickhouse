@@ -101,6 +101,7 @@ type Common struct {
 	MaxCPU                 int              `toml:"max-cpu"                    json:"max-cpu"`
 	MaxMetricsInFindAnswer int              `toml:"max-metrics-in-find-answer" json:"max-metrics-in-find-answer" comment:"limit number of results from find query, 0=unlimited"`
 	MaxMetricsPerTarget    int              `toml:"max-metrics-per-target"     json:"max-metrics-per-target"     comment:"limit numbers of queried metrics per target in /render requests, 0 or negative = unlimited"`
+	MaxTargetsPerRequest   int              `toml:"max-targets-per-request"    json:"max-targets-per-request"    comment:"limit numbers of queried targets per /render request, 0 or negative = unlimited"`
 	AppendEmptySeries      bool             `toml:"append-empty-series"        json:"append-empty-series"        comment:"if true, always return points for all metrics, replacing empty results with list of NaN"`
 	TargetBlacklist        []string         `toml:"target-blacklist"           json:"target-blacklist"           comment:"daemon returns empty response if query matches any of regular expressions"                  commented:"true"`
 	Blacklist              []*regexp.Regexp `toml:"-"                          json:"-"` // compiled TargetBlacklist
@@ -386,6 +387,7 @@ func New() *Config {
 			MaxCPU:                 1,
 			MaxMetricsInFindAnswer: 0,
 			MaxMetricsPerTarget:    15000, // This is arbitrary value to protect CH from overload
+			MaxTargetsPerRequest:   10000, // This is arbitrary value to protect CH from overload
 			MemoryReturnInterval:   0,
 			FindCacheConfig: CacheConfig{
 				Type:              "null",
@@ -754,6 +756,27 @@ func Unmarshal(body []byte, exactConfig bool) (cfg *Config, warns []zap.Field, e
 	return cfg, warns, nil
 }
 
+// RequestTimeout returns the time a full request/response cycle may take:
+// the worst-case phase composition of a request under limiter contention --
+// the index phase can take up to twice the index timeout (the finder limiter
+// queue wait is bounded by IndexTimeout, and the find queries then run with
+// their own IndexTimeout, possibly one after the other), plus the largest
+// data timeout that can apply to it (the default or any query-params
+// override; the data phase shares one ctx for its wait and its queries),
+// plus a 30-second margin for the work around the queries (queueing,
+// marshalling, writing the reply). HTTP servers use it as their write
+// timeout.
+func (c *Config) RequestTimeout() time.Duration {
+	dataTimeout := c.ClickHouse.DataTimeout
+	for _, qp := range c.ClickHouse.QueryParams {
+		if qp.DataTimeout > dataTimeout {
+			dataTimeout = qp.DataTimeout
+		}
+	}
+
+	return 2*c.ClickHouse.IndexTimeout + dataTimeout + 30*time.Second
+}
+
 // NeedLoadAvgColect check if load avg collect is neeeded
 func (c *Config) NeedLoadAvgColect() bool {
 	if c.Common.SD != "" {
@@ -874,6 +897,27 @@ func (c *Config) ProcessDataTables() (err error) {
 
 				c.DataTable[i].ContextMap[ctx] = true
 			}
+		}
+	}
+
+	// The Prometheus remote_read API queries data tables in the "prometheus"
+	// context. Reject a config that enables it while data tables exist but
+	// none serves that context; configs without data tables still load.
+	if c.Prometheus.Listen != "" && len(c.DataTable) > 0 {
+		hasPrometheusContext := false
+		for i := range c.DataTable {
+			if c.DataTable[i].ContextMap[ContextPrometheus] {
+				hasPrometheusContext = true
+				break
+			}
+		}
+
+		if !hasPrometheusContext {
+			return fmt.Errorf(
+				"prometheus remote_read is enabled ([prometheus] listen = %q), but no data table serves the %q context; "+
+					"add %q to the context list of a [[data-table]], or set [prometheus] listen to an empty string to disable remote_read",
+				c.Prometheus.Listen, ContextPrometheus, ContextPrometheus,
+			)
 		}
 	}
 

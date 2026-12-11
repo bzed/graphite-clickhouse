@@ -3,6 +3,50 @@
 
 # Configuration
 
+## Upgrading
+
+### Startup rejection: prometheus context data tables
+
+The Prometheus remote_read listener is enabled by default
+(`[prometheus] listen = ":9092"`). A configuration whose `[[data-table]]`
+entries all restrict themselves to the graphite context
+(`context = ["graphite"]`) now fails to load -- the daemon rejects the
+config at startup and in `-check-config` with:
+
+```
+prometheus remote_read is enabled ([prometheus] listen = ":9092"), but no data table serves the "prometheus" context; add "prometheus" to the context list of a [[data-table]], or set [prometheus] listen to an empty string to disable remote_read
+```
+
+Fix by adding `"prometheus"` to the `context` list of a data table, or by
+setting `[prometheus] listen = ""` to disable remote_read.
+
+### Other behaviour changes
+
+- `/render`: more than `common.max-targets-per-request` targets in one request
+  (default 10000) answers 400; `from == until` answers 400;
+  `max-metrics-per-target` now also counts `len(List)` and `AM.Size()`, that
+  is (metric, target) pairs including duplicates, so dashboards with
+  overlapping targets can now get a 403.
+- Query limiter: capacity now means concurrent requests per phase (the finder
+  phase and the data phase each hold one slot per request), not concurrent
+  queries; `/metrics/find/` uses the find limiter.
+- HTTP listeners now have `ReadTimeout`/`WriteTimeout` (write budget:
+  2x `index-timeout` + largest `data-timeout` + 30s); requests slower than
+  that budget are cut off by the server. pprof `?seconds=` profiles above the
+  budget get cut off too. remote_read is capped at 100 queries per request
+  (over the cap: 400) and takes its concurrency slot per query.
+- `index.json` error status codes changed (ClickHouse storage errors are
+  answered with sanitized messages); tags autocomplete answers 403 for
+  costly `seriesByTag` queries.
+- The autocomplete cache key encoding changed: expect a one-time cache miss
+  for every entry after deploying (perf only, no correctness impact).
+- Blacklist: FindCache entries written before the upgrade are not filtered
+  until their TTL expires.
+- Packaging: `make packagecloud-push` fails when `PACKAGECLOUD_TOKEN` is not
+  set and when a push fails (previously it could silently publish nothing).
+  The package now ships the log directory and the systemd unit uses
+  `LogsDirectory=`.
+
 ## Common  `[common]`
 
 ### Finder cache
@@ -264,6 +308,8 @@ Note that this option only works for terms with '=' operator in them. Using it w
  max-metrics-in-find-answer = 0
  # limit numbers of queried metrics per target in /render requests, 0 or negative = unlimited
  max-metrics-per-target = 15000
+ # limit numbers of queried targets per /render request, 0 or negative = unlimited
+ max-targets-per-request = 10000
  # if true, always return points for all metrics, replacing empty results with list of NaN
  append-empty-series = false
  # daemon returns empty response if query matches any of regular expressions

@@ -9,11 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/klauspost/compress/snappy"
 	"github.com/lomik/graphite-clickhouse/config"
+	"github.com/lomik/graphite-clickhouse/helper/clickhouse"
+	"github.com/lomik/graphite-clickhouse/helper/errs"
 	"github.com/lomik/graphite-clickhouse/limiter"
 	"github.com/prometheus/prometheus/prompb"
 	"github.com/stretchr/testify/assert"
@@ -355,6 +358,60 @@ func TestReadReleasesSlotOnCancel(t *testing.T) {
 	}
 }
 
+// TestReadReleasesSlotOnFetchPanic proves the per-query concurrency slot is
+// released with defer: a panicking fetch must not leak the slot. A leaked
+// slot would make every later remote_read wait until its deadline and answer
+// 503 -- a sticky denial of service until restart.
+func TestReadReleasesSlotOnFetchPanic(t *testing.T) {
+	cfg := &config.Config{
+		Prometheus: config.Prometheus{RemoteReadConcurrencyLimit: 1},
+	}
+	h := NewReadHandler(cfg)
+	require.Equal(t, 1, cap(h.sem))
+
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		panic("fetch exploded")
+	}
+
+	reqBody := readBody(t, &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_EQ, Name: "__name__", Value: "up"}},
+	}}})
+
+	// the panic propagates out of ServeHTTP; recover it here the way
+	// net/http recovers it per connection, so the test can live on
+	func() {
+		defer func() {
+			_ = recover()
+		}()
+		h.ServeHTTP(httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(reqBody)))
+	}()
+
+	assert.Empty(t, h.sem, "the panicking fetch must not leak the concurrency slot")
+
+	// a second request with a working fetch must be served promptly
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		return []*prompb.TimeSeries{{
+			Labels:  []prompb.Label{{Name: "__name__", Value: "up"}},
+			Samples: []prompb.Sample{{Timestamp: 1000, Value: 1}},
+		}}, nil
+	}
+
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(reqBody)))
+	}()
+
+	select {
+	case <-done:
+		assert.Equal(t, http.StatusOK, w.Code)
+	case <-time.After(time.Second):
+		t.Fatal("second request did not complete within 1s: the panicking fetch leaked the concurrency slot")
+	}
+}
+
 func TestReadConcurrencyFull(t *testing.T) {
 	cfg := &config.Config{
 		Prometheus: config.Prometheus{RemoteReadConcurrencyLimit: 1},
@@ -381,6 +438,289 @@ func TestReadConcurrencyFull(t *testing.T) {
 	h.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+}
+
+func TestRemoteReadTooManyQueries(t *testing.T) {
+	h := NewReadHandler(&config.Config{})
+
+	var fetchCalls int
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		fetchCalls++
+		return nil, nil
+	}
+
+	query := func(name string) *prompb.Query {
+		return &prompb.Query{Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: name,
+		}}}
+	}
+
+	t.Run("over the limit is rejected with 400 before any fetch", func(t *testing.T) {
+		fetchCalls = 0
+
+		queries := make([]*prompb.Query, 0, maxReadRequestQueries+1)
+		for i := 0; i < maxReadRequestQueries+1; i++ {
+			queries = append(queries, query(fmt.Sprintf("q%d", i)))
+		}
+
+		resp, _ := doRead(t, h, &prompb.ReadRequest{Queries: queries})
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Contains(t, string(body), "too many queries")
+		assert.Equal(t, 0, fetchCalls, "fetch must not run when the query count is over the limit")
+	})
+
+	t.Run("at the limit all queries run", func(t *testing.T) {
+		fetchCalls = 0
+
+		queries := make([]*prompb.Query, 0, maxReadRequestQueries)
+		for i := 0; i < maxReadRequestQueries; i++ {
+			queries = append(queries, query(fmt.Sprintf("q%d", i)))
+		}
+
+		resp, rr := doRead(t, h, &prompb.ReadRequest{Queries: queries})
+
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Len(t, rr.Results, maxReadRequestQueries)
+		assert.Equal(t, maxReadRequestQueries, fetchCalls)
+	})
+}
+
+// TestRemoteReadSlotPerQuery pins the per-query semaphore behaviour: the
+// slot is acquired inside the query loop (not once for the whole request) and
+// the acquire waits on the request deadline, not only on the client context.
+// A request queued behind a busy slot must therefore give up with 503 after
+// its deadline even while the client stays connected -- under a
+// hold-for-the-whole-request semaphore it would block forever.
+func TestRemoteReadSlotPerQuery(t *testing.T) {
+	orig := readRequestTimeout
+	readRequestTimeout = func(*config.Config) time.Duration { return 50 * time.Millisecond }
+	t.Cleanup(func() { readRequestTimeout = orig })
+
+	cfg := &config.Config{
+		Prometheus: config.Prometheus{RemoteReadConcurrencyLimit: 1},
+	}
+	h := NewReadHandler(cfg)
+	require.Equal(t, 1, cap(h.sem))
+
+	h.sem <- struct{}{} // hold the only slot for the whole test
+	defer func() { <-h.sem }()
+
+	fetchCalled := false
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		fetchCalled = true
+		return nil, nil
+	}
+
+	queries := make([]*prompb.Query, 0, 3)
+	for i := 0; i < 3; i++ {
+		queries = append(queries, &prompb.Query{Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: fmt.Sprintf("q%d", i),
+		}}})
+	}
+
+	// the client context stays alive: only the request deadline may end this
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(readBody(t, &prompb.ReadRequest{Queries: queries}))).WithContext(ctx))
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not give up waiting for the concurrency slot; slot acquire must respect the request deadline")
+	}
+
+	assert.False(t, fetchCalled, "fetch must not run while waiting for the slot")
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Contains(t, w.Body.String(), "too many concurrent requests")
+}
+
+// TestReadRequestTimeoutMargin pins the per-request deadline derivation: the
+// deadline is the server write timeout minus a small margin, so that when it
+// expires the handler can still write its own answer (the 503 for a full
+// concurrency pool, the 500/503 for a fetch error) before the write deadline
+// passes and the client only sees a bare connection close.
+func TestReadRequestTimeoutMargin(t *testing.T) {
+	// the production budget is at least 30s (RequestTimeout adds a 30s
+	// margin), so the subtraction always leaves a usable deadline
+	assert.Equal(t, 25*time.Second, requestDeadline(30*time.Second))
+	assert.Equal(t, 5*time.Minute+25*time.Second, requestDeadline(5*time.Minute+30*time.Second))
+
+	// a pathological small budget floors at a sane minimum instead of going
+	// zero or negative
+	assert.Equal(t, readDeadlineMin, requestDeadline(3*time.Second))
+	assert.Equal(t, readDeadlineMin, requestDeadline(0))
+
+	// the hook ServeHTTP uses applies the margin to the write timeout
+	assert.Equal(t, requestDeadline((&config.Config{}).RequestTimeout()), readRequestTimeout(&config.Config{}))
+}
+
+// TestRemoteReadDeadline checks that one remote_read request carries a
+// deadline across all its queries: a fetch that waits on the request context
+// sees context.DeadlineExceeded when it expires, and the handler maps it to
+// 503 via errorStatus.
+func TestRemoteReadDeadline(t *testing.T) {
+	// the production deadline is at least 30s plus the clickhouse timeouts,
+	// so tests shorten it through the readRequestTimeout hook
+	orig := readRequestTimeout
+	readRequestTimeout = func(*config.Config) time.Duration { return 10 * time.Millisecond }
+	t.Cleanup(func() { readRequestTimeout = orig })
+
+	h := NewReadHandler(&config.Config{})
+
+	var gotErr error
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		<-ctx.Done() // wait for the request deadline to expire
+		gotErr = ctx.Err()
+		return nil, gotErr
+	}
+
+	req := &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: "up",
+		}},
+	}}}
+
+	resp, _ := doRead(t, h, req)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Contains(t, string(body), "context deadline exceeded")
+	assert.ErrorIs(t, gotErr, context.DeadlineExceeded,
+		"fetch must receive the request deadline context, not just the client context")
+}
+
+// TestRemoteReadSanitizesClickHouseErrors proves a raw ClickHouse error from
+// the query stack never reaches the client: the answer carries the status
+// clickhouse.HandleError gives for the same error, and neither the upstream
+// body nor table details appear in it.
+func TestRemoteReadSanitizesClickHouseErrors(t *testing.T) {
+	const chBody404 = "Code: 60. DB::Exception: Table default.graphite_tagged doesn't exist (UNKNOWN_TABLE)"
+
+	wrapErr := clickhouse.NewErrWithDescr("Malformed response from clickhouse", "<internal parse detail>")
+
+	req := &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{
+			Type:  prompb.LabelMatcher_EQ,
+			Name:  "__name__",
+			Value: "up",
+		}},
+	}}}
+
+	tests := []struct {
+		name string
+		err  error
+		// the error HandleError is asked about: a wrapped storage error is
+		// routed through its storage part, so that is the reference
+		refErr error
+	}{
+		{
+			name: "ErrWithDescr carrying a ClickHouse body",
+			err:  clickhouse.NewErrWithDescr("clickhouse response status 404", chBody404),
+		},
+		{
+			// since the 5xx error is built in the clickhouse helper with just
+			// the status, the body never enters the error message
+			name: "ErrorWithCode from a reverse-proxy 502",
+			err:  errs.NewErrorWithCode("clickhouse response status 502", http.StatusBadGateway),
+		},
+		{
+			name:   "storage error wrapped by the fetch stack",
+			err:    fmt.Errorf("prepareData failed: %w", wrapErr),
+			refErr: wrapErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := NewReadHandler(&config.Config{})
+			h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+				return nil, tt.err
+			}
+
+			resp, _ := doRead(t, h, req)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+
+			notIn := []string{"DB::Exception", "doesn't exist", "internal parse detail", "secret-internal-detail"}
+			for _, s := range notIn {
+				assert.NotContains(t, string(body), s)
+			}
+
+			// the status must be what HandleError gives for the storage error
+			refErr := tt.refErr
+			if refErr == nil {
+				refErr = tt.err
+			}
+
+			ref := httptest.NewRecorder()
+			wantStatus, _ := clickhouse.HandleError(ref, refErr)
+			assert.Equal(t, wantStatus, resp.StatusCode)
+			assert.Equal(t, strings.TrimSpace(ref.Body.String()), strings.TrimSpace(string(body)))
+		})
+	}
+
+	t.Run("storage error through the real fetch stack", func(t *testing.T) {
+		// a stub ClickHouse where the tagged lookup fails with a Code: 60 body
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(chBody404))
+		}))
+		defer srv.Close()
+
+		cfg := &config.Config{
+			ClickHouse: config.ClickHouse{
+				URL:          srv.URL,
+				TaggedTable:  "graphite_tagged",
+				IndexTimeout: time.Second,
+				QueryParams: []config.QueryParam{{
+					URL:         srv.URL,
+					DataTimeout: time.Second,
+					Limiter:     limiter.NoopLimiter{},
+				}},
+			},
+		}
+		h := NewReadHandler(cfg)
+
+		resp, _ := doRead(t, h, req)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		assert.NotContains(t, string(body), "DB::Exception")
+		assert.NotContains(t, string(body), "doesn't exist")
+		assert.Contains(t, string(body), "Storage default tables damaged")
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	})
+
+	t.Run("handler sentinel errors keep their own answer", func(t *testing.T) {
+		h := NewReadHandler(&config.Config{})
+		h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+			return nil, errNoPositiveMatchers
+		}
+
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(readBody(t, &prompb.ReadRequest{Queries: []*prompb.Query{{
+			Matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_NEQ, Name: "job", Value: "x"}},
+		}}}))))
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, w.Body.String(), "at least one matcher must select a non-empty value")
+	})
 }
 
 func TestQueryTimeRange(t *testing.T) {

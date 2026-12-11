@@ -101,6 +101,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				logger.Error("healthcheck error",
 					zap.Error(err),
 				)
+				// resp is nil on transport errors: do not dereference it
+				atomic.StoreInt32(&h.failed, 1)
+				failed = 1
+				break
 			}
 
 			if resp.Body != nil {
@@ -123,12 +127,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 
 				resp.Body.Close()
-			} else {
-				failed = 1
-
-				logger.Error("healthcheck error",
-					zap.Error(err),
-				)
 			}
 
 			atomic.StoreInt32(&h.failed, failed)
