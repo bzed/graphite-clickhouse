@@ -1,0 +1,17 @@
+Origin: graphite-clickhouse
+Label: graphite-clickhouse
+Codename: stable
+Suite: stable
+Architectures: amd64 arm64
+Components: main
+Description: graphite-clickhouse releases
+SignWith: yes
+
+Origin: graphite-clickhouse
+Label: graphite-clickhouse snapshot
+Codename: snapshot
+Suite: testing
+Architectures: amd64 arm64
+Components: main
+Description: graphite-clickhouse builds of master
+SignWith: yes

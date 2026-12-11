@@ -22,8 +22,6 @@ jobs:
       contents: write # upload release assets
     env:
       CGO_ENABLED: 0
-      # non-secret gate: the token value itself is exposed to the push step only
-      PACKAGECLOUD_TOKEN_SET: ${{ secrets.PACKAGECLOUD_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -51,12 +49,6 @@ jobs:
           make sum-files
           ./out/graphite-clickhouse-linux-amd64 -version
 
-      - name: Push packages to the stable repo
-        if: env.PACKAGECLOUD_TOKEN_SET == 'true'
-        run: make packagecloud-stable
-        env:
-          PACKAGECLOUD_TOKEN: ${{ secrets.PACKAGECLOUD_TOKEN }}
-
       - name: Upload release assets
         uses: softprops/action-gh-release@v3
         with:
@@ -66,3 +58,17 @@ jobs:
             *.rpm
             sha256sum
             md5sum
+
+  # The apt repository (suite "stable") on GitHub Pages, rebuilt from this
+  # release's .deb files. After build, so they are attached to the release.
+  pages:
+    name: Publish apt repository
+    needs: build
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      release: true
+    secrets: inherit

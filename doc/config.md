@@ -42,9 +42,9 @@ setting `[prometheus] listen = ""` to disable remote_read.
   for every entry after deploying (perf only, no correctness impact).
 - Blacklist: FindCache entries written before the upgrade are not filtered
   until their TTL expires.
-- Packaging: `make packagecloud-push` fails when `PACKAGECLOUD_TOKEN` is not
-  set and when a push fails (previously it could silently publish nothing).
-  The package now ships the log directory and the systemd unit uses
+- Packaging: packages are no longer pushed to packagecloud; this fork
+  publishes a signed apt repository on GitHub Pages
+  (https://bzed.github.io/graphite-clickhouse/). The package now ships the log directory and the systemd unit uses
   `LogsDirectory=`.
 
 ## Common  `[common]`
