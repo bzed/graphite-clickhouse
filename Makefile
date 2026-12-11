@@ -146,8 +146,12 @@ packagecloud-stable:
 
 sum-files: | sha256sum md5sum
 
+# Like the packagecloud-push targets, checksum the packages under their real
+# nfpm names (DEB_NAME_VERSION / RPM_NAME_VERSION carry the '~' prerelease
+# form that nfpm renders for DEVEL versions), so DEVEL builds checksum the
+# packages they actually produce instead of an empty file list.
 md5sum:
-	md5sum $(wildcard $(NAME)_$(VERSION)*.deb) $(wildcard $(NAME)-$(VERSION)*.rpm) > md5sum
+	md5sum $(wildcard $(NAME)_$(DEB_NAME_VERSION)*.deb) $(wildcard $(NAME)-$(RPM_NAME_VERSION)*.rpm) > md5sum
 
 sha256sum:
-	sha256sum $(wildcard $(NAME)_$(VERSION)*.deb) $(wildcard $(NAME)-$(VERSION)*.rpm) > sha256sum
+	sha256sum $(wildcard $(NAME)_$(DEB_NAME_VERSION)*.deb) $(wildcard $(NAME)-$(RPM_NAME_VERSION)*.rpm) > sha256sum
