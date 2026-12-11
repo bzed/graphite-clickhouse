@@ -127,12 +127,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 
 				resp.Body.Close()
-			} else {
-				failed = 1
-
-				logger.Error("healthcheck error",
-					zap.Error(err),
-				)
 			}
 
 			atomic.StoreInt32(&h.failed, failed)
