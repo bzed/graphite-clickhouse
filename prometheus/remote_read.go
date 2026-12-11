@@ -142,11 +142,17 @@ func (h *ReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		timeseries, err := h.fetch(ctx, q)
+		// release the slot from a defer inside a per-query closure: if fetch
+		// panics, the panic unwinds through this defer first, so the slot can
+		// never leak (net/http recovers the panic per connection, but a leaked
+		// slot would starve every later request until restart)
+		timeseries, err := func() ([]*prompb.TimeSeries, error) {
+			if h.sem != nil {
+				defer func() { <-h.sem }()
+			}
 
-		if h.sem != nil {
-			<-h.sem
-		}
+			return h.fetch(ctx, q)
+		}()
 
 		if err != nil {
 			status = writeErrorResponse(w, err)

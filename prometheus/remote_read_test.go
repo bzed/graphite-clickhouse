@@ -358,6 +358,60 @@ func TestReadReleasesSlotOnCancel(t *testing.T) {
 	}
 }
 
+// TestReadReleasesSlotOnFetchPanic proves the per-query concurrency slot is
+// released with defer: a panicking fetch must not leak the slot. A leaked
+// slot would make every later remote_read wait until its deadline and answer
+// 503 -- a sticky denial of service until restart.
+func TestReadReleasesSlotOnFetchPanic(t *testing.T) {
+	cfg := &config.Config{
+		Prometheus: config.Prometheus{RemoteReadConcurrencyLimit: 1},
+	}
+	h := NewReadHandler(cfg)
+	require.Equal(t, 1, cap(h.sem))
+
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		panic("fetch exploded")
+	}
+
+	reqBody := readBody(t, &prompb.ReadRequest{Queries: []*prompb.Query{{
+		Matchers: []*prompb.LabelMatcher{{Type: prompb.LabelMatcher_EQ, Name: "__name__", Value: "up"}},
+	}}})
+
+	// the panic propagates out of ServeHTTP; recover it here the way
+	// net/http recovers it per connection, so the test can live on
+	func() {
+		defer func() {
+			_ = recover()
+		}()
+		h.ServeHTTP(httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(reqBody)))
+	}()
+
+	assert.Empty(t, h.sem, "the panicking fetch must not leak the concurrency slot")
+
+	// a second request with a working fetch must be served promptly
+	h.fetch = func(ctx context.Context, q *prompb.Query) ([]*prompb.TimeSeries, error) {
+		return []*prompb.TimeSeries{{
+			Labels:  []prompb.Label{{Name: "__name__", Value: "up"}},
+			Samples: []prompb.Sample{{Timestamp: 1000, Value: 1}},
+		}}, nil
+	}
+
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, testReadPath, bytes.NewReader(reqBody)))
+	}()
+
+	select {
+	case <-done:
+		assert.Equal(t, http.StatusOK, w.Code)
+	case <-time.After(time.Second):
+		t.Fatal("second request did not complete within 1s: the panicking fetch leaked the concurrency slot")
+	}
+}
+
 func TestReadConcurrencyFull(t *testing.T) {
 	cfg := &config.Config{
 		Prometheus: config.Prometheus{RemoteReadConcurrencyLimit: 1},
