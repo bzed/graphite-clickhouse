@@ -338,7 +338,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if maxTargets := h.config.Common.MaxTargetsPerRequest; maxTargets > 0 && targetsLen > maxTargets {
 		status = http.StatusBadRequest
 
-		logger.Error("too many targets in request", zap.Int("limit", maxTargets), zap.Int("targets", targetsLen))
+		// client-caused rejection: warn, not error
+		logger.Warn("too many targets in request", zap.Int("limit", maxTargets), zap.Int("targets", targetsLen))
 		http.Error(w, fmt.Sprintf("too many targets in request: %d > %d", targetsLen, maxTargets), status)
 
 		return

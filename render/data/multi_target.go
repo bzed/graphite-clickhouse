@@ -166,7 +166,8 @@ func (m *MultiTarget) Fetch(ctx context.Context, cfg *config.Config, chContext s
 
 	err := m.checkMetricsLimitExceeded(cfg.Common.MaxMetricsPerTarget)
 	if err != nil {
-		logger.Error("data fetch", zap.Error(err))
+		// client-caused rejection (403): warn, not error
+		logger.Warn("data fetch", zap.Error(err))
 		return nil, err
 	}
 
