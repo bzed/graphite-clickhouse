@@ -547,6 +547,26 @@ func TestRemoteReadSlotPerQuery(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "too many concurrent requests")
 }
 
+// TestReadRequestTimeoutMargin pins the per-request deadline derivation: the
+// deadline is the server write timeout minus a small margin, so that when it
+// expires the handler can still write its own answer (the 503 for a full
+// concurrency pool, the 500/503 for a fetch error) before the write deadline
+// passes and the client only sees a bare connection close.
+func TestReadRequestTimeoutMargin(t *testing.T) {
+	// the production budget is at least 30s (RequestTimeout adds a 30s
+	// margin), so the subtraction always leaves a usable deadline
+	assert.Equal(t, 25*time.Second, requestDeadline(30*time.Second))
+	assert.Equal(t, 5*time.Minute+25*time.Second, requestDeadline(5*time.Minute+30*time.Second))
+
+	// a pathological small budget floors at a sane minimum instead of going
+	// zero or negative
+	assert.Equal(t, readDeadlineMin, requestDeadline(3*time.Second))
+	assert.Equal(t, readDeadlineMin, requestDeadline(0))
+
+	// the hook ServeHTTP uses applies the margin to the write timeout
+	assert.Equal(t, requestDeadline((&config.Config{}).RequestTimeout()), readRequestTimeout(&config.Config{}))
+}
+
 // TestRemoteReadDeadline checks that one remote_read request carries a
 // deadline across all its queries: a fetch that waits on the request context
 // sees context.DeadlineExceeded when it expires, and the handler maps it to

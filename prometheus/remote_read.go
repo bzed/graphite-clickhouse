@@ -72,11 +72,37 @@ func NewReadHandler(cfg *config.Config) *ReadHandler {
 	return h
 }
 
+const (
+	// readDeadlineMargin is subtracted from the server write timeout when
+	// deriving the per-request deadline: the deadline must expire while the
+	// write deadline is still ahead, so the handler's own answer (503 for a
+	// full concurrency pool, 500/503 for a fetch error) can still reach the
+	// client instead of only a bare connection close.
+	readDeadlineMargin = 5 * time.Second
+
+	// readDeadlineMin is the sane minimum for the per-request deadline; the
+	// production write timeout is always at least 30s
+	// (config.Config.RequestTimeout), so this floor only guards pathological
+	// configurations.
+	readDeadlineMin = 1 * time.Second
+)
+
+// requestDeadline derives the per-request deadline from the server write
+// timeout: a margin ahead of the write deadline, floored at readDeadlineMin.
+func requestDeadline(writeTimeout time.Duration) time.Duration {
+	if d := writeTimeout - readDeadlineMargin; d >= readDeadlineMin {
+		return d
+	}
+
+	return readDeadlineMin
+}
+
 // readRequestTimeout is the deadline for a single remote_read request, across
-// all of its queries. It is an indirection so unit tests can shorten it: the
-// production budget is always at least 30s (see config.Config.RequestTimeout).
+// all of its queries: the server write timeout minus readDeadlineMargin, so
+// the handler's own error answer still fits into the write window. It is an
+// indirection so unit tests can shorten it.
 var readRequestTimeout = func(c *config.Config) time.Duration {
-	return c.RequestTimeout()
+	return requestDeadline(c.RequestTimeout())
 }
 
 // ServeHTTP implements http.Handler.
@@ -120,7 +146,9 @@ func (h *ReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// bound the whole request, so nothing upstream of the client disconnect
 	// (a stalled query, a long query list) holds its concurrency slot or
-	// ClickHouse capacity for longer than the server write timeout
+	// ClickHouse capacity indefinitely; the deadline expires readDeadlineMargin
+	// before the server write timeout, so this handler's own answer still fits
+	// into the write window
 	ctx, cancel := context.WithTimeout(r.Context(), readRequestTimeout(h.cfg))
 	defer cancel()
 
