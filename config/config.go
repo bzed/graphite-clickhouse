@@ -895,6 +895,27 @@ func (c *Config) ProcessDataTables() (err error) {
 		}
 	}
 
+	// The Prometheus remote_read API queries data tables in the "prometheus"
+	// context. Reject a config that enables it while data tables exist but
+	// none serves that context; configs without data tables still load.
+	if c.Prometheus.Listen != "" && len(c.DataTable) > 0 {
+		hasPrometheusContext := false
+		for i := range c.DataTable {
+			if c.DataTable[i].ContextMap[ContextPrometheus] {
+				hasPrometheusContext = true
+				break
+			}
+		}
+
+		if !hasPrometheusContext {
+			return fmt.Errorf(
+				"prometheus remote_read is enabled ([prometheus] listen = %q), but no data table serves the %q context; "+
+					"add %q to the context list of a [[data-table]], or set [prometheus] listen to an empty string to disable remote_read",
+				c.Prometheus.Listen, ContextPrometheus, ContextPrometheus,
+			)
+		}
+	}
+
 	return nil
 }
 

@@ -228,6 +228,59 @@ func TestKnownDataTableContext(t *testing.T) {
 	assert.Equal(t, map[string]bool{ContextGraphite: true, ContextPrometheus: true}, knownDataTableContext)
 }
 
+// TestPrometheusNeedsDataTable verifies that a config enabling the Prometheus
+// remote_read API ([prometheus] listen) is rejected when it defines data
+// tables but none serves the "prometheus" context. Configs without data
+// tables, or without a prometheus listen, still load.
+func TestPrometheusNeedsDataTable(t *testing.T) {
+	tests := []struct {
+		name    string
+		listen  string
+		tables  []DataTable
+		wantErr bool
+	}{
+		{
+			name:    "listen set, tables without prometheus context",
+			listen:  ":9092",
+			tables:  []DataTable{{Table: "graphite_data", Context: []string{ContextGraphite}}},
+			wantErr: true,
+		},
+		{
+			name:   "listen set, table with prometheus context",
+			listen: ":9092",
+			tables: []DataTable{{Table: "prom_data", Context: []string{ContextPrometheus}}},
+		},
+		{
+			name:    "listen empty",
+			listen:  "",
+			tables:  []DataTable{{Table: "graphite_data", Context: []string{ContextGraphite}}},
+			wantErr: false,
+		},
+		{
+			name:    "listen set, zero data tables",
+			listen:  ":9092",
+			tables:  nil,
+			wantErr: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := New()
+			cfg.Prometheus.Listen = test.listen
+			cfg.DataTable = test.tables
+
+			err := cfg.ProcessDataTables()
+			if test.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), ContextPrometheus)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestReadConfig(t *testing.T) {
 	body := []byte(
 		`[common]
