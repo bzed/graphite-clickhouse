@@ -89,13 +89,17 @@ func (h *ReadHandler) fetchClickHouse(ctx context.Context, q *prompb.Query) ([]*
 
 	qlimiter := data.GetQueryLimiterFrom("", h.cfg, from, until)
 
-	var (
-		limitCtx context.Context
-		cancel   context.CancelFunc
-	)
+	// the finder stage owns the limiter slot; it must be released before the
+	// data stage, which takes its own slot in MultiTarget.Fetch. Holding both
+	// makes one remote_read query occupy two slots of the same pool and wait
+	// on itself.
+	fndResult, err := func() (finder.Result, error) {
+		if !qlimiter.Enabled() {
+			return finder.FindTagged(ctx, h.cfg, terms, from, until)
+		}
 
-	if qlimiter.Enabled() {
-		limitCtx, cancel = context.WithTimeout(ctx, h.cfg.ClickHouse.IndexTimeout)
+		// no reason wait longer than index-timeout
+		limitCtx, cancel := context.WithTimeout(ctx, h.cfg.ClickHouse.IndexTimeout)
 		defer cancel()
 
 		if err := qlimiter.Enter(limitCtx, "render"); err != nil {
@@ -103,9 +107,9 @@ func (h *ReadHandler) fetchClickHouse(ctx context.Context, q *prompb.Query) ([]*
 		}
 
 		defer qlimiter.Leave(limitCtx, "render")
-	}
 
-	fndResult, err := finder.FindTagged(ctx, h.cfg, terms, from, until)
+		return finder.FindTagged(ctx, h.cfg, terms, from, until)
+	}()
 	if err != nil {
 		return nil, err
 	}
