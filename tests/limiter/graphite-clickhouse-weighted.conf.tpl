@@ -1,4 +1,4 @@
-# Limiter with throttle queries and limit max queries
+# [weighted] Limiter with throttle queries
 
 [common]
 listen = "{{ .GCH_ADDR }}"
@@ -27,11 +27,8 @@ internal-aggregation = true
 tagged-table = "graphite_tags"
 tagged-autocomplete-days = 1
 
-render-max-queries = 100
 render-max-concurrent = 6
-find-max-queries = 50
 find-max-concurrent = 4
-tags-max-queries = 50
 tags-max-concurrent = 4
 
 [[data-table]]
