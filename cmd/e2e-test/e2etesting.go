@@ -644,6 +644,7 @@ func testGraphiteClickhouse(test *TestSchema, clickhouse *Clickhouse, testDir, r
 		time.Sleep(200 * time.Millisecond)
 		// Populate test data
 		err = sendPlain("tcp", test.Cch.address, test.Input)
+		sent := time.Now()
 		if err != nil {
 			logger.Error("send plain to carbon-clickhouse",
 				zap.String("config", test.name),
@@ -667,10 +668,22 @@ func testGraphiteClickhouse(test *TestSchema, clickhouse *Clickhouse, testDir, r
 
 				testSuccess = false
 			}
+
+			sent = time.Now()
 		}
 
 		if testSuccess {
-			time.Sleep(2 * time.Second)
+			err = test.Cch.WaitUploaded(sent, 60*time.Second)
+			if err != nil {
+				logger.Error("wait for carbon-clickhouse upload",
+					zap.String("config", test.name),
+					zap.String("clickhouse version", clickhouse.Version),
+					zap.String("clickhouse config", clickhouse.Dir),
+					zap.Error(err),
+				)
+
+				testSuccess = false
+			}
 		}
 
 		if testSuccess {

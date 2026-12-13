@@ -1,13 +1,18 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"text/template"
+	"time"
 )
 
 const CchDefaultImage = "localhost/carbon-clickhouse:e2e"
@@ -236,4 +241,77 @@ func (c *CarbonClickhouse) PromAddress() string {
 
 func (c *CarbonClickhouse) Container() string {
 	return c.container
+}
+
+// pendingChunks returns the carbon-clickhouse chunk files (default.<UnixNano>[ext])
+// below dataDir, including per-uploader subdirectories, written at or before
+// sentBefore. A missing dataDir yields nil, nil.
+func pendingChunks(dataDir string, sentBefore time.Time) ([]string, error) {
+	var res []string
+
+	err := filepath.WalkDir(dataDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+
+			return err
+		}
+
+		if d.IsDir() {
+			return nil
+		}
+
+		rest, ok := strings.CutPrefix(d.Name(), "default.")
+		if !ok {
+			return nil
+		}
+
+		digits := rest
+		if i := strings.IndexByte(rest, '.'); i >= 0 {
+			digits = rest[:i]
+		}
+
+		nano, perr := strconv.ParseInt(digits, 10, 64)
+		if perr != nil {
+			return nil
+		}
+
+		if nano <= sentBefore.UnixNano() {
+			res = append(res, p)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	sort.Strings(res)
+
+	return res, nil
+}
+
+// WaitUploaded blocks until all chunks written up to sentBefore were uploaded
+// (removed from the data dir) or the timeout expires.
+func (c *CarbonClickhouse) WaitUploaded(sentBefore time.Time, timeout time.Duration) error {
+	dataDir := filepath.Join(c.storeDir, "data")
+	deadline := time.Now().Add(timeout)
+
+	for {
+		pending, err := pendingChunks(dataDir, sentBefore)
+		if err != nil {
+			return err
+		}
+
+		if len(pending) == 0 {
+			return nil
+		}
+
+		if time.Now().After(deadline) {
+			return fmt.Errorf("carbon-clickhouse chunks not uploaded after %s: %v", timeout, pending)
+		}
+
+		time.Sleep(200 * time.Millisecond)
+	}
 }
