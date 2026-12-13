@@ -1,5 +1,6 @@
 # ClickHouse requires a client certificate (verificationMode=strict);
-# graphite-clickhouse is configured without one, so queries must fail.
+# graphite-clickhouse presents an untrusted self-signed one (untrusted.crt, as it
+# refuses an empty certificates list), so queries must fail.
 [test]
 precision = "10s"
 

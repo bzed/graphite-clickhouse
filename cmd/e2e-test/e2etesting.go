@@ -453,6 +453,9 @@ func verifyGraphiteClickhouse(test *TestSchema, gch *GraphiteClickhouse, clickho
 		}
 	}
 
+	// per-check proxy settings of the find/tags/render checks must not leak below
+	test.Proxy.Reset()
+
 	for n, check := range test.ReadChecks {
 		verifyCount++
 

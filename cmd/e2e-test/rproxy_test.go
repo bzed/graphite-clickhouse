@@ -81,3 +81,16 @@ func TestProxyDelayMatch(t *testing.T) {
 		t.Fatalf("cleared match: expected >= %v, got %v", delay, d)
 	}
 }
+
+func TestProxyReset(t *testing.T) {
+	p := &HttpReverseProxy{}
+	p.SetDelay(time.Second)
+	p.SetBreakStatusCode(500)
+	p.SetDelayMatch(regexp.MustCompile("x"))
+
+	p.Reset()
+
+	if p.GetDelay() != 0 || p.GetBreakStatusCode() != 0 || p.delayMatch.Load() != nil {
+		t.Fatalf("Reset left state: delay=%v code=%d match=%v", p.GetDelay(), p.GetBreakStatusCode(), p.delayMatch.Load())
+	}
+}

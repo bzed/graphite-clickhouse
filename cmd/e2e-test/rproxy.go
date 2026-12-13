@@ -108,6 +108,13 @@ func (p *HttpReverseProxy) SetDelayMatch(re *regexp.Regexp) {
 	p.delayMatch.Store(re)
 }
 
+// Reset restores pass-through: no delay, no forced status code, no delay match.
+func (p *HttpReverseProxy) Reset() {
+	p.SetDelay(0)
+	p.SetBreakStatusCode(0)
+	p.SetDelayMatch(nil)
+}
+
 func (p *HttpReverseProxy) GetDelay() time.Duration {
 	return p.Delay.Load()
 }
