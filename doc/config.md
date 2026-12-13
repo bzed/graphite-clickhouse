@@ -316,7 +316,7 @@ Note that this option only works for terms with '=' operator in them. Using it w
  # target-blacklist = []
  # daemon will return the freed memory to the OS when it>0
  memory-return-interval = "0s"
- # additional request headers to log
+ # additional request headers to log (values of credential headers such as Authorization or Cookie are redacted)
  headers-to-log = []
  # service discovery base weight (on idle)
  base_weight = 0
