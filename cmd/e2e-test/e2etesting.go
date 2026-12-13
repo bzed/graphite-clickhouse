@@ -164,10 +164,6 @@ type TestSchema struct {
 	// input map[string][]Point `toml:"-"`
 }
 
-func (schema *TestSchema) HasTLSSettings() bool {
-	return strings.Contains(schema.dir, "tls")
-}
-
 func getFreeTCPPort(name string) (string, error) {
 	if len(name) == 0 {
 		name = "127.0.0.1:0"
