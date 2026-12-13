@@ -292,14 +292,25 @@ func pendingChunks(dataDir string, sentBefore time.Time) ([]string, error) {
 	return res, nil
 }
 
-// WaitUploaded blocks until all chunks written up to sentBefore were uploaded
-// (removed from the data dir) or the timeout expires.
+// uploadPipelineLatency is an upper bound for data received by carbon-clickhouse
+// before `sent` to reach a chunk file (TCP receiver -> parser -> writer). Chunks
+// created up to sent+latency may hold that data. Variable so tests can shorten it.
+var uploadPipelineLatency = time.Second
+
+// WaitUploaded blocks until all chunks that may hold data sent before sentBefore
+// were uploaded (removed from the data dir) or the timeout expires.
 func (c *CarbonClickhouse) WaitUploaded(sentBefore time.Time, timeout time.Duration) error {
 	dataDir := filepath.Join(c.storeDir, "data")
 	deadline := time.Now().Add(timeout)
+	cutoff := sentBefore.Add(uploadPipelineLatency)
+
+	// Every chunk created up to cutoff must exist (or be uploaded) before polling.
+	if d := time.Until(cutoff); d > 0 {
+		time.Sleep(d)
+	}
 
 	for {
-		pending, err := pendingChunks(dataDir, sentBefore)
+		pending, err := pendingChunks(dataDir, cutoff)
 		if err != nil {
 			return err
 		}

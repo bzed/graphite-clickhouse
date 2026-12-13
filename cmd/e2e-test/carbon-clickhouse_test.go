@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -52,4 +53,25 @@ func TestWaitUploaded(t *testing.T) {
 	err := c.WaitUploaded(time.Unix(0, 250), 300*time.Millisecond)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "default.100")
+}
+
+func TestWaitUploadedLatencyWindow(t *testing.T) {
+	old := uploadPipelineLatency
+	uploadPipelineLatency = 200 * time.Millisecond
+
+	t.Cleanup(func() { uploadPipelineLatency = old })
+
+	dir := t.TempDir()
+	c := &CarbonClickhouse{storeDir: dir}
+	sent := time.Now()
+	// chunk created after sent, but within the pipeline latency window
+	f := filepath.Join(dir, "data", "default."+strconv.FormatInt(sent.Add(50*time.Millisecond).UnixNano(), 10))
+	touch(t, f)
+
+	err := c.WaitUploaded(sent, 400*time.Millisecond)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), filepath.Base(f))
+
+	require.NoError(t, os.Remove(f))
+	require.NoError(t, c.WaitUploaded(sent, time.Second))
 }
