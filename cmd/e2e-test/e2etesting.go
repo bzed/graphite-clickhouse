@@ -151,8 +151,10 @@ type TestSchema struct {
 	RenderChecks []*RenderCheck      `toml:"render_checks"`
 	PromChecks   []*PromQueryCheck   `toml:"prom_checks"`
 	ReadChecks   []*PromReadCheck    `toml:"prom_read_checks"` // direct remote_read, no Prometheus
+	SQLChecks    []*SQLCheck         `toml:"sql_checks"`       // direct ClickHouse queries
 
 	Precision time.Duration `toml:"precision"`
+	rnow      int64         `toml:"-"` // resolved "rnow", for sql_checks
 
 	dir        string          `toml:"-"`
 	name       string          `toml:"-"` // test alias (from config name)
@@ -481,6 +483,35 @@ func verifyGraphiteClickhouse(test *TestSchema, gch *GraphiteClickhouse, clickho
 				zap.String("config", test.name),
 				zap.String("clickhouse version", clickhouse.Version),
 				zap.String("graphite-clickhouse config", gch.ConfigTpl),
+				zap.String("name", check.Name+"["+strconv.Itoa(n)+"]"),
+			)
+		}
+	}
+
+	for n, check := range test.SQLChecks {
+		verifyCount++
+
+		if errs := verifySQL(clickhouse, check, test.rnow); len(errs) > 0 {
+			verifyFailed++
+
+			for _, e := range errs {
+				fmt.Fprintln(os.Stderr, e)
+			}
+
+			logger.Error("verify sql",
+				zap.String("config", test.name),
+				zap.String("clickhouse version", clickhouse.Version),
+				zap.String("clickhouse config", clickhouseDir),
+				zap.String("name", check.Name+"["+strconv.Itoa(n)+"]"),
+			)
+
+			if breakOnError {
+				debug(test, clickhouse, gch)
+			}
+		} else if verbose {
+			logger.Info("verify sql",
+				zap.String("config", test.name),
+				zap.String("clickhouse version", clickhouse.Version),
 				zap.String("name", check.Name+"["+strconv.Itoa(n)+"]"),
 			)
 		}
@@ -969,6 +1000,8 @@ func initTest(cfg *MainConfig, rootDir string, now time.Time, verbose, breakOnEr
 			return false
 		}
 	}
+
+	cfg.Test.rnow = datetime.DateParamToEpoch("rnow", tz, now, cfg.Test.Precision)
 
 	for n, check := range cfg.Test.ReadChecks {
 		check.from = datetime.DateParamToEpoch(check.From, tz, now, cfg.Test.Precision)
