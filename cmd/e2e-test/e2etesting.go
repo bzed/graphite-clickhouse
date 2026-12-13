@@ -77,14 +77,16 @@ type RenderCheck struct {
 
 	ProxyDelay         time.Duration `toml:"proxy_delay"`
 	ProxyBreakWithCode int           `toml:"proxy_break_with_code"`
+	ProxyDelayMatch    string        `toml:"proxy_delay_match"` // delay only requests matching this regexp
 
 	Result      []Metric `toml:"result"`
 	ErrorRegexp string   `toml:"error_regexp"`
 
-	from        int64           `toml:"-"`
-	until       int64           `toml:"-"`
-	errorRegexp *regexp.Regexp  `toml:"-"`
-	result      []client.Metric `toml:"-"`
+	from            int64           `toml:"-"`
+	until           int64           `toml:"-"`
+	errorRegexp     *regexp.Regexp  `toml:"-"`
+	proxyDelayMatch *regexp.Regexp  `toml:"-"`
+	result          []client.Metric `toml:"-"`
 }
 
 type MetricsFindCheck struct {
@@ -280,6 +282,7 @@ func verifyGraphiteClickhouse(test *TestSchema, gch *GraphiteClickhouse, clickho
 
 		test.Proxy.SetDelay(check.ProxyDelay)
 		test.Proxy.SetBreakStatusCode(check.ProxyBreakWithCode)
+		test.Proxy.SetDelayMatch(nil)
 
 		if len(check.Formats) == 0 {
 			check.Formats = []client.FormatType{client.FormatPb_v3}
@@ -329,6 +332,7 @@ func verifyGraphiteClickhouse(test *TestSchema, gch *GraphiteClickhouse, clickho
 
 		test.Proxy.SetDelay(check.ProxyDelay)
 		test.Proxy.SetBreakStatusCode(check.ProxyBreakWithCode)
+		test.Proxy.SetDelayMatch(nil)
 
 		if len(check.Formats) == 0 {
 			check.Formats = []client.FormatType{client.FormatJSON}
@@ -380,6 +384,7 @@ func verifyGraphiteClickhouse(test *TestSchema, gch *GraphiteClickhouse, clickho
 
 		test.Proxy.SetDelay(check.ProxyDelay)
 		test.Proxy.SetBreakStatusCode(check.ProxyBreakWithCode)
+		test.Proxy.SetDelayMatch(check.proxyDelayMatch)
 
 		if len(check.Formats) == 0 {
 			check.Formats = []client.FormatType{client.FormatPb_v3}
@@ -1075,6 +1080,19 @@ func initTest(cfg *MainConfig, rootDir string, now time.Time, verbose, breakOnEr
 
 		if r.ErrorRegexp != "" {
 			r.errorRegexp = regexp.MustCompile(r.ErrorRegexp)
+		}
+
+		if r.ProxyDelayMatch != "" {
+			if r.proxyDelayMatch, err = regexp.Compile(r.ProxyDelayMatch); err != nil {
+				logger.Error("failed to read config",
+					zap.String("config", cfg.Test.name),
+					zap.Error(err),
+					zap.String("proxy_delay_match", r.ProxyDelayMatch),
+					zap.Int("render", n),
+				)
+
+				return false
+			}
 		}
 
 		sort.SliceStable(r.Result, func(i, j int) bool {

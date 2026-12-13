@@ -116,14 +116,36 @@ targets = [ "test.long" ]
 timeout = "5s"
 error_regexp = "^403: Storage read limit for rows"
 
-# Check data-timeout on addional queryparam
+# Check data-timeout on addional queryparam (1h: data-timeout = 1s, default 5s);
+# only the data-table query is delayed, so the index lookup (index-timeout = 1s) is not tripped
 [[test.render_checks]]
 from = "rnow-14200"
 until = "rnow"
 targets = [ "test.long" ]
-timeout = "2s"
+timeout = "4s"
 proxy_delay = "1500ms"
+proxy_delay_match = '(?i)FROM graphite\s'
 error_regexp = "^504: Storage read timeout"
+
+# Positive control: the same selective delay is harmless within the default data-timeout (5s)
+[[test.render_checks]]
+from = "rnow-10"
+until = "rnow+1"
+targets = [ "test.long" ]
+timeout = "4s"
+proxy_delay = "1500ms"
+proxy_delay_match = '(?i)FROM graphite\s'
+
+[[test.render_checks.result]]
+name = "test.long"
+path = "test.long"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, 2.0]
 
 # Check addional queryparam (storage read limit)
 [[test.render_checks]]
