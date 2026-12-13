@@ -1,4 +1,4 @@
-# Adaptive limiter with throttle queries and limit max queries
+# [max] Limiter with limit max connections
 
 [common]
 listen = "{{ .GCH_ADDR }}"
@@ -27,12 +27,9 @@ internal-aggregation = true
 tagged-table = "graphite_tags"
 tagged-autocomplete-days = 1
 
-render-max-concurrent = 6
-render-adaptive-queries = 2
-find-max-concurrent = 4
-find-adaptive-queries = 2
-tags-max-concurrent = 4
-tags-adaptive-queries = 2
+render-max-queries = 100
+find-max-queries = 50
+tags-max-queries = 50
 
 [[data-table]]
 # # clickhouse table name

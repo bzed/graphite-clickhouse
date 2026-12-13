@@ -94,5 +94,30 @@ req_start = "rnow-10"
 req_stop = "rnow+20"
 values = [1.0, 4.0, nan]
 
+# Stored rows after merge: graphite-clickhouse also rolls up at query time, so
+# render results alone do not prove GraphiteMergeTree rolled up.
+[[test.sql_checks]]
+name = "merged rows"
+optimize = [ "graphite" ]
+query = "SELECT Path, toInt64(Time) - {{ .RNOW }}, Value FROM graphite WHERE Path LIKE 'test.%' ORDER BY Path, Time"
+result = [
+    "test.avg\t-30\t3",
+    "test.avg\t-20\t0",
+    "test.avg\t-10\t0.5",
+    "test.avg\t0\t3",
+    "test.max\t-30\t3",
+    "test.max\t-20\t0",
+    "test.max\t-10\t1",
+    "test.max\t0\t4",
+    "test.min\t-30\t3",
+    "test.min\t-20\t0",
+    "test.min\t-10\t0",
+    "test.min\t0\t2",
+    "test.sum\t-30\t3",
+    "test.sum\t-20\t0",
+    "test.sum\t-10\t1",
+    "test.sum\t0\t6",
+]
+
 # End - Test rollup
 ##########################################################################

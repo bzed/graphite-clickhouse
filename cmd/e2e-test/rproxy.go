@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -44,6 +47,8 @@ func (d *AtomicDuration) UnmarshalText(b []byte) error {
 type HttpReverseProxy struct {
 	Delay               AtomicDuration `toml:"delay"`
 	BreakWithStatusCode int64          `toml:"break_with_status_code"`
+
+	delayMatch atomic.Pointer[regexp.Regexp]
 
 	srv    *httptest.Server
 	remote *url.URL
@@ -97,6 +102,19 @@ func (p *HttpReverseProxy) SetDelay(delay time.Duration) {
 	p.Delay.Store(delay)
 }
 
+// SetDelayMatch restricts the delay to requests whose URL query or body match re.
+// nil delays every request.
+func (p *HttpReverseProxy) SetDelayMatch(re *regexp.Regexp) {
+	p.delayMatch.Store(re)
+}
+
+// Reset restores pass-through: no delay, no forced status code, no delay match.
+func (p *HttpReverseProxy) Reset() {
+	p.SetDelay(0)
+	p.SetBreakStatusCode(0)
+	p.SetDelayMatch(nil)
+}
+
 func (p *HttpReverseProxy) GetDelay() time.Duration {
 	return p.Delay.Load()
 }
@@ -113,7 +131,7 @@ func (p *HttpReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Host = p.remote.Host
 
 	delay := p.GetDelay()
-	if delay != 0 {
+	if delay != 0 && p.delayApplies(r) {
 		time.Sleep(delay)
 	}
 
@@ -125,4 +143,29 @@ func (p *HttpReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	proxy := httputil.NewSingleHostReverseProxy(p.remote)
 	proxy.ServeHTTP(w, r)
+}
+
+const maxMatchBody = 16 << 20
+
+// delayApplies reports whether the delay applies to r. With a match set the body
+// is read and restored so it is forwarded unchanged.
+func (p *HttpReverseProxy) delayApplies(r *http.Request) bool {
+	re := p.delayMatch.Load()
+	if re == nil {
+		return true
+	}
+
+	var b []byte
+
+	if r.Body != nil {
+		b, _ = io.ReadAll(io.LimitReader(r.Body, maxMatchBody))
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(b), r.Body))
+	}
+
+	q := r.URL.RawQuery
+	if u, err := url.QueryUnescape(q); err == nil {
+		q = u
+	}
+
+	return re.MatchString(q + "\n" + string(b))
 }

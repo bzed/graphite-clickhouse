@@ -45,6 +45,22 @@ points = [{value = 1.0, time = "rnow-10"}]
 name = "test;env=dr"
 points = [{value = 1.0, time = "rnow-10"}]
 
+[[test.input]]
+name = "request_success_total.counter;app=test;dc=ru"
+points = [{value = 1.0, time = "rnow-10"}]
+
+[[test.input]]
+name = "request_success_total.counter;app=test;dc=de"
+points = [{value = 1.0, time = "rnow-10"}]
+
+[[test.input]]
+name = "request_success_total.counter;app=test;project=Test;environment=TEST;logger=default"
+points = [{value = 1.0, time = "rnow-10"}]
+
+[[test.input]]
+name = "request_success_total.counter;app=test;project=Test;environment=TEST;logger=other"
+points = [{value = 1.0, time = "rnow-10"}]
+
 ### seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST') ###
 
 [[test.render_checks]]
@@ -53,6 +69,28 @@ until = "rnow+1"
 targets = [ 
     "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST')", 
 ]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
 
 [[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
@@ -97,6 +135,7 @@ step = 10
 req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
+
 
 # seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't=') ###
 
@@ -168,6 +207,28 @@ targets = [
 ]
 
 [[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't!=~')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't!=~')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
 path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't!=~')"
 consolidation = "avg"
@@ -177,6 +238,7 @@ step = 10
 req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
+
 
 ### seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't=~') ###
 
@@ -230,6 +292,39 @@ targets = [
 ]
 
 [[test.render_checks.result]]
+name = "request_success_total.counter;app=test;dc=de"
+path = "seriesByTag('dc!=ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('dc!=ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('dc!=ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
 path = "seriesByTag('dc!=ru')"
 consolidation = "avg"
@@ -294,6 +389,7 @@ step = 10
 req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
+
 
 ## seriesByTag('name=request_success_total.counter', 'dc!=ru') ###
 
@@ -305,6 +401,39 @@ targets = [
 ]
 
 [[test.render_checks.result]]
+name = "request_success_total.counter;app=test;dc=de"
+path = "seriesByTag('name=request_success_total.counter', 'dc!=ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'dc!=ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'dc!=ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
 path = "seriesByTag('name=request_success_total.counter', 'dc!=ru')"
 consolidation = "avg"
@@ -347,6 +476,7 @@ step = 10
 req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
+
 
 ## seriesByTag('dc!=~ru') ###
 
@@ -358,6 +488,39 @@ targets = [
 ]
 
 [[test.render_checks.result]]
+name = "request_success_total.counter;app=test;dc=de"
+path = "seriesByTag('dc!=~ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('dc!=~ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('dc!=~ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
 path = "seriesByTag('dc!=~ru')"
 consolidation = "avg"
@@ -422,6 +585,7 @@ step = 10
 req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
+
 
 ## seriesByTag('name=request_success_total.counter','dc!=~ru')
 
@@ -433,6 +597,39 @@ targets = [
 ]
 
 [[test.render_checks.result]]
+name = "request_success_total.counter;app=test;dc=de"
+path = "seriesByTag('name=request_success_total.counter','dc!=~ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('name=request_success_total.counter','dc!=~ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('name=request_success_total.counter','dc!=~ru')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
 path = "seriesByTag('name=request_success_total.counter','dc!=~ru')"
 consolidation = "avg"
@@ -476,6 +673,7 @@ req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
 
+
 ### seriesByTag('t!=~qac') ###
 
 [[test.render_checks]]
@@ -484,6 +682,50 @@ until = "rnow+1"
 targets = [ 
     "seriesByTag('t!=~qac')", 
 ]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;dc=de"
+path = "seriesByTag('t!=~qac')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;dc=ru"
+path = "seriesByTag('t!=~qac')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('t!=~qac')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('t!=~qac')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
 
 [[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
@@ -540,6 +782,7 @@ req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
 
+
 ## seriesByTag('name=request_success_total.counter', 't!=~qac')
 
 [[test.render_checks]]
@@ -548,6 +791,50 @@ until = "rnow+1"
 targets = [ 
     "seriesByTag('name=request_success_total.counter', 't!=~qac')", 
 ]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;dc=de"
+path = "seriesByTag('name=request_success_total.counter', 't!=~qac')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;dc=ru"
+path = "seriesByTag('name=request_success_total.counter', 't!=~qac')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 't!=~qac')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 't!=~qac')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
 
 [[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
@@ -582,6 +869,7 @@ req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
 
+
 # ### seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 'logger!=default') ###
 
 [[test.render_checks]]
@@ -590,6 +878,17 @@ until = "rnow+1"
 targets = [ 
     "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 'logger!=default')", 
 ]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 'logger!=default')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
 
 [[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
@@ -634,6 +933,7 @@ step = 10
 req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
+
 
 # ### seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't=q') ###
 
@@ -696,6 +996,28 @@ targets = [
 ]
 
 [[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=default;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't!=~cq.*')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
+name = "request_success_total.counter;app=test;environment=TEST;logger=other;project=Test"
+path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't!=~cq.*')"
+consolidation = "avg"
+start = "rnow-10"
+stop = "rnow+10"
+step = 10
+req_start = "rnow-10"
+req_stop = "rnow+10"
+values = [1.0, nan]
+
+[[test.render_checks.result]]
 name = "request_success_total.counter;app=test;environment=TEST;project=Test"
 path = "seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't!=~cq.*')"
 consolidation = "avg"
@@ -727,6 +1049,7 @@ step = 10
 req_start = "rnow-10"
 req_stop = "rnow+10"
 values = [1.0, nan]
+
 
 # ## seriesByTag('name=request_success_total.counter', 'app=test', 'project=Test', 'environment=TEST', 't=*c') ###
 

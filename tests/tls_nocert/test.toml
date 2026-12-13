@@ -1,0 +1,36 @@
+# ClickHouse requires a client certificate (verificationMode=strict);
+# graphite-clickhouse presents an untrusted self-signed one (untrusted.crt, as it
+# refuses an empty certificates list), so queries must fail.
+[test]
+precision = "10s"
+
+[[test.clickhouse]]
+version = "25.8"
+tls = true
+dir = "tests/clickhouse/rollup_tls"
+
+[[test.clickhouse]]
+version = "26.8"
+tls = true
+dir = "tests/clickhouse/rollup_tls"
+
+[[test.clickhouse]]
+version = "latest"
+tls = true
+dir = "tests/clickhouse/rollup_tls"
+
+[test.carbon_clickhouse]
+template = "carbon-clickhouse.conf.tpl"
+
+[[test.graphite_clickhouse]]
+template = "graphite-clickhouse.conf.tpl"
+
+[[test.input]]
+name = "test.plain1"
+points = [{value = 3.0, time = "rnow-30"}, {value = 0.0, time = "rnow-20"}, {value = 1.0, time = "rnow-10"}, {value = 2.0, time = "rnow"}]
+
+[[test.render_checks]]
+from = "rnow-10"
+until = "rnow"
+targets = [ "test.plain*" ]
+error_regexp = "^503: Storage network error"

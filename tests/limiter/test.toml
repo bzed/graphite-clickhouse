@@ -17,7 +17,16 @@ dir = "tests/clickhouse/rollup"
 template = "carbon-clickhouse.conf.tpl"
 
 [[test.graphite_clickhouse]]
-template = "graphite-clickhouse-internal-aggr-cached.conf.tpl"
+template = "graphite-clickhouse-adaptive.conf.tpl"
+
+[[test.graphite_clickhouse]]
+template = "graphite-clickhouse-max.conf.tpl"
+
+[[test.graphite_clickhouse]]
+template = "graphite-clickhouse-weighted.conf.tpl"
+
+[[test.graphite_clickhouse]]
+template = "graphite-clickhouse-weighted-noadaptive.conf.tpl"
 
 ##########################################################################
 [[test.input]]

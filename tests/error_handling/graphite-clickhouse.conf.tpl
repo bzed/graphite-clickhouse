@@ -7,13 +7,13 @@ headers-to-log = [ "X-Ctx-Carbonapi-Uuid" ]
 
 [clickhouse]
 url = "{{ .PROXY_URL }}/?max_rows_to_read=500000000&max_result_bytes=1073741824&readonly=2&log_queries=1"
-data-timeout = "1s"
+data-timeout = "5s"
 
 query-params = [
   {
     duration = "1h",
     url = "{{ .PROXY_URL }}/?max_rows_to_read=1&max_result_bytes=1&readonly=2&log_queries=1",
-    data-timeout = "5s"
+    data-timeout = "1s"
   },
   {
     duration = "7h",
